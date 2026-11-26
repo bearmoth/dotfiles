@@ -280,8 +280,32 @@ Changes mod could silently hide the whole Not staged section.
     view (`sideBySide` returns null). An insertion with context around it still pairs.
 - **Stage, Unstage and Discard stay at the right end of the full-width `@@` row** in both layouts.
   They act on the whole hunk, and the button is in the same place whichever layout is showing.
-- **Long lines are truncated with `…`** in side by side. Inline keeps its sideways scroll.
+- **Long lines scroll sideways, in sync, in side by side.** Phil couldn't review with `…`
+  truncation. The lead chose synced scrolling over wrapping. Wrapping would break the fixed row
+  height that the virtual list, `scrollTop`, the sticky header and the hunk and conflict overlays
+  all rely on (`y = i * rowHeight`).
+  - **One shared offset (`splitX`)** moves the code text of both halves together. Line numbers
+    and signs stay put. Each half's text cell clips, and its text is shifted left by the offset.
+    There's no `…` any more. Full-width rows inside a side-by-side view (a whole-file section)
+    shift with the halves.
+  - **Why not two native scroll areas:** gpui-kit's `ScrollHandle` can only be read (`offset()`).
+    It can't be set, so two native areas couldn't be kept in step. The viewer drives "a custom
+    viewport" from `on_scroll_wheel`, as the d.ts suggests.
+  - **Input:** a transparent layer over the list, painted after it so it hears the wheel first.
+    It takes only the sideways part (`delta.x`): trackpad swipes, and Shift+wheel on macOS, which
+    arrives as x. It lets the event go on, so the list still scrolls vertically, diagonals
+    included. Shift+vertical wheel (Linux) is treated as sideways, and that event is stopped so
+    the list doesn't also move down.
+  - **Limits:** the offset is clamped to `[0, max]`. `max` is the widest line, on either side or
+    on a full-width row, minus the code width visible there, plus a little room for the vertical
+    scrollbar. It is re-clamped every frame, which covers resizes and font-size changes. It goes
+    back to 0 when another file opens or the layout flips. A reload of the same file keeps it.
+  - **Indicator:** a thin, non-interactive thumb along the bottom of the body. Its width is the
+    visible share and its position is the offset. It isn't drawn when nothing overflows.
+  - The math (`clampShift`, `maxShift`, `sideways`, `thumb`) is in `hscroll.js`, pure and tested.
+  - **Inline is unchanged.** It keeps its native sideways scroll.
 
 ### Later, if needed
-- Synced sideways scrolling of both halves, in place of `…` truncation.
+- Left/right keys for the sideways offset (only the wheel and trackpad move it today).
+- An axis lock, so a sideways swipe doesn't drift vertically (GPUI's own scroll areas don't lock either).
 - The scroll position can shift when the layout flips, because the two views have different row counts.

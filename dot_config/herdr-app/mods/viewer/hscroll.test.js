@@ -1,0 +1,61 @@
+// node --test mods/viewer  (sideways scrolling math for the side-by-side diff)
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { clampShift, maxShift, sideways, thumb } from "./hscroll.js";
+
+test("clampShift keeps the offset within [0, max]", () => {
+  assert.equal(clampShift(-5, 100), 0);
+  assert.equal(clampShift(40, 100), 40);
+  assert.equal(clampShift(140, 100), 100);
+  assert.equal(clampShift(40, 0), 0);
+});
+
+test("clampShift keeps fractions: small trackpad deltas add up instead of rounding away", () => {
+  assert.equal(clampShift(0.3 + 0.3, 100), 0.6);
+});
+
+test("maxShift is the largest overshoot of any kind of row, never negative", () => {
+  assert.equal(maxShift([{ content: 900, visible: 400 }, { content: 600, visible: 820 }]), 500);
+  assert.equal(maxShift([{ content: 300, visible: 400 }, { content: 1000, visible: 820 }]), 180);
+  assert.equal(maxShift([{ content: 300, visible: 400 }]), 0);
+  assert.equal(maxShift([]), 0);
+  assert.equal(maxShift([{ content: 400.2, visible: 400 }]), 1);
+});
+
+const wheel = (x, y, shift = false) => ({ delta: { x, y }, modifiers: { shift, control: false, alt: false, platform: false, function: false } });
+
+test("sideways: a horizontal delta moves the text; the list still gets the event", () => {
+  // GPUI deltas run opposite to the offset: a swipe that reveals the right is negative.
+  assert.deepEqual(sideways(wheel(-30, 0)), { dx: 30, vertical: false });
+  assert.deepEqual(sideways(wheel(12, -4)), { dx: -12, vertical: false });
+});
+
+test("sideways: a plain vertical wheel is not sideways", () => {
+  assert.deepEqual(sideways(wheel(0, -40)), { dx: 0, vertical: false });
+});
+
+test("sideways: Shift+vertical wheel scrolls sideways and keeps the list still", () => {
+  assert.deepEqual(sideways(wheel(0, -40, true)), { dx: 40, vertical: true });
+});
+
+test("sideways: Shift with a horizontal delta (macOS turns Shift+wheel into x) takes the x path", () => {
+  assert.deepEqual(sideways(wheel(-40, 0, true)), { dx: 40, vertical: false });
+});
+
+test("thumb: none when nothing overflows", () => {
+  assert.equal(thumb(0, 0, 400, 800), null);
+  assert.equal(thumb(0, 100, 400, 0), null);
+});
+
+test("thumb: sized by how much is visible, placed by the offset", () => {
+  assert.deepEqual(thumb(0, 400, 400, 800), { left: 0, width: 400 });
+  assert.deepEqual(thumb(400, 400, 400, 800), { left: 400, width: 400 });
+  assert.deepEqual(thumb(200, 400, 400, 800), { left: 200, width: 400 });
+});
+
+test("thumb: never thinner than the minimum, never past the track", () => {
+  const t = thumb(100000, 100000, 100, 800);
+  assert.equal(t.width, 24);
+  assert.equal(t.left, 776);
+  assert.deepEqual(thumb(0, 1, 400, 20), { left: 0, width: 20 });
+});
