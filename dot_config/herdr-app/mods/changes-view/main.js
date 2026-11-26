@@ -204,7 +204,7 @@ export default class Changes extends View {
           if (path.code === 0) fromGit = { id: mergeHead.stdout.trim(), text: mergeMessage(await readTextFile(path.stdout.trim(), { on }).catch(() => null)) };
         }
         if (!this.current(context)) return;
-        // One of our writes was issued or finished while git was read: this answer may predate it.
+        // One of our writes finished while git was read: this answer may predate it.
         const landed = land(this.ledger, from, Date.now());
         if (!landed.apply) { this.again = true; return; }
         this.ledger = landed.ledger;

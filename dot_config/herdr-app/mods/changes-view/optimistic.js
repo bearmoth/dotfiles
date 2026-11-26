@@ -24,15 +24,16 @@ export function ticked(files, paths, stage) {
 
 // The ledger of our own writes that git hasn't confirmed yet, and a counter of writes.
 // Git is the source of truth: a tick is only a prediction, shown until a refresh that started
-// after its write finished has landed. Every write bumps the counter when it is issued and when it
-// finishes; a refresh records the counter when it starts and its answer is thrown away (and the
-// refresh run again) if it moved, because that answer may have read the index from either side of
-// the write. Ops: { id, paths, stage, from ("viewer" or the sidebar), t, done (counter or null) }.
+// after its write finished has landed. Every write bumps the counter when it finishes; a refresh
+// records the counter when it starts and its answer is thrown away (and the refresh run again) if
+// it moved, because that answer may have read the index from either side of the write.
+// Ops: { id, paths, stage, from ("viewer" or the sidebar), t, done (counter or null) }.
 export const STALE_MS = 10000;
 export const ledger = () => ({ gen: 0, ops: [] });
 
-// A write is about to run: its boxes tick now.
-export const issue = (l, op) => ({ gen: l.gen + 1, ops: [...l.ops, { ...op, done: null }] });
+// A write is about to run: its boxes tick now. The counter stays: an unfinished write's tick lies
+// over whatever a refresh brings, so only its finish can make a refresh's answer stale.
+export const issue = (l, op) => ({ ...l, ops: [...l.ops, { ...op, done: null }] });
 
 // A write finished. A failed one is dropped at once, so the boxes go back to git's last answer.
 export function settle(l, id, ok) {

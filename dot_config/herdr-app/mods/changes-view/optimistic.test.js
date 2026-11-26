@@ -78,6 +78,12 @@ test("ledger: a refresh that started mid-write and landed after it can't untick 
   assert.equal(box(git("M "), r1.ledger), "staged");
 });
 
+test("ledger: issuing a write leaves the counter alone (the tick lies over any answer; only a finish makes one stale)", () => {
+  const l = ledger();
+  assert.equal(issue(l, op("s1")).gen, l.gen);
+  assert.equal(land(issue(l, op("s1")), l.gen, 0).apply, true);
+});
+
 test("ledger: a refresh that starts and lands during one long write keeps the tick", () => {
   let l = issue(ledger(), op("s1"));
   const out = land(l, l.gen, 0);
@@ -189,14 +195,16 @@ test("hear: both at once (the write was quick) ticks, then settles", () => {
 // Phil's repro (live 822eef4, big repo): one viewer git add (code 0, 151 ms), no sidebar write, and
 // the sidebar went tick, untick, tick. The untick was a refresh holding git's answer from before the
 // write. Through hear(), the path git.stage / git.changed really take:
-test("viewer path: a refresh that started before the viewer's write lands with the old state and is thrown away", () => {
+test("viewer path: a refresh that started before the viewer's write can't untick it, and is thrown away once the write ends", () => {
   let l = ledger();
   const r0 = l.gen; // R0 starts (the timer, the watch, anything) and reads the index: a.js not staged
   l = hear(l, sig({ paths: ["a.js"], stage: true, op: "v1" }), null, "/r", null, 0).ledger; // git.stage: tick
   assert.equal(box(git(" M"), l), "staged");
-  // R0 lands now, mid-write, holding " M": it must not be applied, and the box stays ticked.
+  // R0 lands now, mid-write, holding " M": git's answer is kept, but the tick lies over it, so the
+  // box stays ticked (and no refresh is wasted on a click).
   let out = land(l, r0, 0);
-  assert.equal(out.apply, false);
+  assert.equal(out.apply, true);
+  assert.equal(out.ledger.ops.length, 1); // not confirmed: it started before the write ended
   assert.equal(box(git(" M"), out.ledger), "staged");
   // The write ends (git.changed); R0 had it been slower lands only now: still thrown away.
   l = hear(out.ledger, null, sig({ paths: ["a.js"], op: "v1", ok: true }), "/r", null, 0).ledger;
