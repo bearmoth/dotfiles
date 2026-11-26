@@ -305,14 +305,18 @@ Changes mod could silently hide the whole Not staged section.
     there, plus a little room for the vertical scrollbar. One limit covers the halves and one covers
     full-width rows. The shared offset is clamped to `[0, max]`, the larger of the two. Each kind is
     drawn at `min(offset, its own limit)`. So in a mixed file, the short pairs stop at their end
-    while a long full-width line scrolls on, and the reverse too; neither scrolls into blank space. It is re-clamped every frame, which covers resizes and font-size changes. It goes
+    while a long full-width line scrolls on, and the reverse too; neither scrolls into blank space.
+    The offset is re-clamped every render, which covers resizes and font-size changes. It goes
     back to 0 when another file opens or the layout flips. A reload of the same file keeps it.
   - **Indicator:** a thin, non-interactive thumb along the bottom of the body. Its width is the
-    visible share of the kind that set `max`, and its position is the offset. It isn't drawn when nothing overflows.
-  - The math (`clampShift`, `maxShift`, `limits`, `drawShift`, `sideways`, `thumb`) is in `hscroll.js`, pure and tested.
+    visible share of the kind that set `max`, and its position is the offset. It isn't drawn
+    when nothing overflows.
+  - The math (`clampShift`, `maxShift`, `limits`, `drawShift`, `sideways`, `thumb`) is in
+    `hscroll.js`, pure and tested.
   - **Inline is unchanged.** It keeps its native sideways scroll.
 
 ### Later, if needed
 - Left/right keys for the sideways offset (only the wheel and trackpad move it today).
-- An axis lock, so a sideways swipe doesn't drift vertically (GPUI's own scroll areas don't lock either).
+- A full axis lock: a mostly sideways diagonal swipe still moves the list vertically by its
+  small y. (A mostly vertical swipe no longer creeps the text sideways.)
 - The scroll position can shift when the layout flips, because the two views have different row counts.

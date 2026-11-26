@@ -235,15 +235,23 @@ export default class Viewer extends View {
 
   setLines(lines) {
     this.rows = diffRows(lines);
-    this.longest = Math.max(0, ...this.rows.map(row => displayColumns(row.text)));
     this.gutterChars = Math.max(4, String(Math.max(0, ...this.rows.map(row => Math.max(row.number ?? 0, row.oldNumber ?? 0)))).length);
     // null when no section pairs up (say, only a new file): the inline view, full width.
     this.split = sideBySide(this.rows);
     this.view = this.rows;
-    // Widest text, in columns, of the halves and of full-width rows (a whole-file section) in side by side.
-    const widest = (cells) => cells.reduce((m, c) => Math.max(m, displayColumns(c.text)), 0);
-    const split = this.split ?? [];
-    this.splitCols = { pair: widest(split.flatMap(r => r.kind === "pair" ? [r.left, r.right].filter(Boolean) : [])), full: widest(split.filter(r => r.kind !== "pair" && r.kind !== "#" && r.kind !== "@")) };
+    // Widest text in columns, each row measured once: inline's (all rows), and in side by side the
+    // halves' (lines that were paired) and full-width rows' (kept as the same objects: a whole-file
+    // section, or notes like "\ No newline").
+    const kept = new Set(this.split ?? []), cols = { pair: 0, full: 0 };
+    let longest = 0;
+    for (const row of this.rows) {
+      const n = displayColumns(row.text);
+      longest = Math.max(longest, n);
+      if (!this.split || row.kind === "#" || row.kind === "@") continue;
+      const paired = (row.kind === "+" || row.kind === "-" || row.kind === " ") && !kept.has(row);
+      cols[paired ? "pair" : "full"] = Math.max(cols[paired ? "pair" : "full"], n);
+    }
+    this.longest = longest; this.splitCols = cols;
     // Another file starts at the left edge; a reload of the same one keeps its place.
     if (this.shiftFor !== this.id) { this.shiftFor = this.id; this.splitX = 0; }
   }
@@ -368,7 +376,7 @@ export default class Viewer extends View {
     const t = theme(), it = this.item(), font = settings(), size = font.font_size, focused = this.handle.is_focused();
     this.view = this.pickView(size); this.dline = Math.min(this.dline, Math.max(0, this.view.length - 1));
     const split = this.view !== this.rows;
-    // The sideways offset: back to the left edge when the layout flips, re-clamped every frame so a
+    // The sideways offset: back to the left edge when the layout flips, re-clamped every render so a
     // resize or a font-size change never leaves it past the end.
     if (split !== this.wasSplit) { this.wasSplit = split; this.splitX = 0; }
     const fixed = this.gutter(size) + this.signWidth(size) + 20, cw = charWidth(size), halfCode = (this.paneWidth - 1) / 2 - fixed;
