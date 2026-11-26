@@ -123,7 +123,7 @@ export function canSplit(rows) {
 }
 
 // The inline rows as side-by-side rows, decided per section. A section that adds or deletes a
-// whole file (only + rows, or only - rows, and no context) passes through as inline rows: one side
+// whole file (its hunks start at -0,0 or end at +0,0) passes through as inline rows: one side
 // would be empty, so it gets the full width. In every other section, section and hunk rows pass
 // through as the same objects (hunk buttons and the pinned header look for them), and each other
 // row is a pair: left is the old file, right the new. A run of removed lines pairs with the added
@@ -149,9 +149,11 @@ function sections(rows) {
   return out;
 }
 
+// A whole-file add or delete, read from its hunk headers: the old side is "-0,0" (nothing before)
+// or the new side is "+0,0" (nothing after). A pure insertion elsewhere (say -U0) still pairs.
 function wholeFile(section) {
-  const kinds = new Set(section.filter(r => r.kind === "+" || r.kind === "-" || r.kind === " ").map(r => r.kind));
-  return kinds.size === 1 && !kinds.has(" ");
+  const hunks = section.filter(r => r.kind === "@");
+  return hunks.length > 0 && (hunks.every(h => /^@@ -0,0 /.test(h.text)) || hunks.every(h => / \+0,0 @@/.test(h.text)));
 }
 
 function pairUp(rows) {

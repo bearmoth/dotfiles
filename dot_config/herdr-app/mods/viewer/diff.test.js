@@ -1,7 +1,7 @@
 // node --test mods/viewer  (pure diff parsing; the mod itself runs inside herdr-app)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SECTION, diffRows, sectionAt, conflictLines, capLines } from "./diff.js";
+import { SECTION, diffRows, sectionAt, conflictLines, capLines, resolveBlock, splitPatch, hunkPatch, splitRows, canSplit, sideBySide } from "./diff.js";
 
 const lines = [SECTION + "Staged", "@@ -3,2 +3,2 @@", "-a", "+b", " c", SECTION + "Not staged", "@@ -10,1 +10,1 @@", "-x", "+y"];
 
@@ -62,8 +62,6 @@ test("conflict rows get labels from their markers", () => {
   assert.equal(diffRows(["@@ -1,2 +1,2 @@"])[0].conflict, false);
 });
 
-import { resolveBlock } from "./diff.js";
-
 test("resolveBlock rewrites one conflict block and leaves the rest", () => {
   const ours = resolveBlock(conflicted, 0, "ours");
   assert.ok(ours.includes("d\nmine\ne\n")); assert.ok(!ours.includes("theirs\n>>>")); assert.ok(ours.includes("<<<<<<< HEAD\nm2")); // block 2 untouched
@@ -93,8 +91,6 @@ test("conflict marker rows show no line number, content keeps the file's numberi
   assert.deepEqual(nums, [["!", undefined], ["<", 3], ["!", undefined], [">", 5], ["!", undefined]]);
 });
 
-import { splitPatch, hunkPatch } from "./diff.js";
-
 const RAW = [
   "diff --git a/R.md b/R.md", "index 1..2 100644", "--- a/R.md", "+++ b/R.md",
   "@@ -3,1 +3,2 @@ intro", " intro 3", "+Install\r",
@@ -120,8 +116,6 @@ test("@@ rows carry their hunk index, restarting per section", () => {
   const rows = diffRows([SECTION + "Staged", "@@ -1 +1 @@", "+a", SECTION + "Not staged", "@@ -1 +1 @@", "+b", "@@ -5 +5 @@", "+c"]);
   assert.deepEqual(rows.filter(r => r.kind === "@").map(r => [r.staged, r.hunk]), [[true, 0], [false, 0], [false, 1]]);
 });
-
-import { splitRows, canSplit } from "./diff.js";
 
 const side = r => r && [r.kind, r.number, r.text];
 const split = lines => splitRows(diffRows(lines)).map(r => r.kind === "pair" ? [side(r.left), side(r.right)] : r.kind);
@@ -156,8 +150,6 @@ test("only ordinary diffs can split: a conflict view stays inline", () => {
   assert.equal(canSplit(diffRows([SECTION + "Resolved · will be staged (compared with last commit)", "@@ -1,1 +1,1 @@", "-a", "+b"])), true);
 });
 
-import { sideBySide } from "./diff.js";
-
 test("a whole-file add or delete section stays inline (full width), the same row objects", () => {
   const added = diffRows([SECTION + "Not staged · new file", "@@ -0,0 +1,2 @@", "+a", "+b"]);
   const out = splitRows(added);
@@ -191,4 +183,19 @@ test("sideBySide: split rows when some section pairs, else null so the view stay
   assert.equal(sideBySide(diffRows(conflictLines(conflicted))), null);
   const mixed = sideBySide(diffRows(lines));
   assert.ok(mixed.some(r => r.kind === "pair"));
+});
+
+test("sideBySide on a staged new file then edited: split, with the new file's + rows the same objects", () => {
+  const rows = diffRows([SECTION + "Staged", "@@ -0,0 +1,2 @@", "+a", "+b", SECTION + "Not staged", "@@ -1,2 +1,2 @@", " a", "-b", "+B"]);
+  const out = sideBySide(rows);
+  assert.notEqual(out, null);
+  assert.equal(out[2], rows[2]); assert.equal(out[3], rows[3]);
+});
+
+test("whole-file is read from the hunk header: a pure insertion with no context (-U0) still pairs", () => {
+  assert.deepEqual(split([SECTION + "Not staged", "@@ -3,0 +4,1 @@", "+new"]), ["#", "@", [null, ["+", 4, "new"]]]);
+  assert.deepEqual(split([SECTION + "Not staged", "@@ -4,1 +3,0 @@", "-old"]), ["#", "@", [["-", 4, "old"], null]]);
+  // git writes a one-line file's count as nothing: "-0,0 +1" and "-1 +0,0" are still whole files.
+  assert.deepEqual(split(["@@ -0,0 +1 @@", "+only"]), ["@", "+"]);
+  assert.deepEqual(split(["@@ -1 +0,0 @@", "-only"]), ["@", "-"]);
 });

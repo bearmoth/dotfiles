@@ -273,11 +273,11 @@ Changes mod could silently hide the whole Not staged section.
   - Section headers and `@@` rows stay full width and are the same row objects, so `sectionAt`,
     the sticky header and the hunk overlays still work.
   - **A whole-file add or delete stays full width.** Phil asked for this, because one half would
-    be empty. It is decided per section: a section with only `+` rows, or only `-` rows, and no
-    context lines, passes through as its inline rows. Other sections still pair. So a file that
+    be empty. It is decided per section, from the hunk headers: a section whose hunks start at
+    `-0,0` (nothing before) or end at `+0,0` (nothing after) passes through as its inline rows. Other sections still pair. So a file that
     was added, staged and then edited shows its Staged section full width and its Not staged
     section side by side. If no section pairs (only a new file, say), the whole diff is the inline
-    view (`sideBySide` returns null). An insertion with context around it still pairs.
+    view (`sideBySide` returns null). An insertion elsewhere in a file still pairs, with or without context around it.
 - **Stage, Unstage and Discard stay at the right end of the full-width `@@` row** in both layouts.
   They act on the whole hunk, and the button is in the same place whichever layout is showing.
 - **Long lines scroll sideways, in sync, in side by side.** Phil couldn't review with `…`
