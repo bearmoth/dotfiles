@@ -8,6 +8,7 @@ import { SECTION, countLines, diffRows, sectionAt, conflictLines, capLines, reso
 import { makeTracer } from "./stagelog.js";
 import { signal, decode, sameRepo, covers, gitError } from "./signals.js";
 import { extraWatch, watcher } from "./watch.js";
+import { loads } from "./pane.js";
 import { stageState, wantStage, stageArgs, isConflict, hasMarkers } from "./staging.js";
 
 // A theme colour at a given alpha ("30" hex): works for #rrggbb and #rrggbbaa alike.
@@ -45,7 +46,7 @@ export default class Viewer extends View {
     // Keyboard: focusable (mod.json), so cmd-h/l (pane.go) sends "focus". A file hands it to the
     // editor (a text cursor, arrow keys); a diff keeps it here and moves a line cursor (j/k, arrows).
     // Enter in Files/Changes opens with focus: true, and the content takes the keyboard once loaded.
-    this.handle = cx.focus_handle(); this.dscroll = VirtualListScrollHandle.new(); this.seenGit = shared("git.changed") ?? null; this.dline = 0; this.wantFocus = false;
+    this.handle = cx.focus_handle(); this.dscroll = VirtualListScrollHandle.new(); this.seenGit = shared("git.changed") ?? null; this.dline = 0; this.wantFocus = false; this.loads = loads();
     if (!checking()) cx.spawn(async cx => {
       for (;;) { if (await nextCommand() === "focus") this.takeKeys(); cx.notify(); }
     });
@@ -130,12 +131,15 @@ export default class Viewer extends View {
   // Stop watching the last item's folders (a new item, or none).
   unwatch() { for (const w of this.watches ?? []) w.stop(); this.watches = []; }
 
+  // A load that a later-started one has already overtaken is dropped (pane.js), so a read from
+  // before a write can't land last and leave the header checkbox stale.
   load(it, id, cx) {
+    const n = this.loads.start();
     cx.spawn(async cx => {
       try {
         if (it.kind === "file") {
           const text = await readTextFile(it.abs, { on: it.on });
-          if (this.id !== id || text === this.text) return;
+          if (this.id !== id || !this.loads.use(n) || text === this.text) return;
           this.text = text; this.code?.release(); this.code = null; this.msg = null;
           if (text === null) { this.msg = "This file is no longer available"; return; }
           if (text.includes("\0")) { this.msg = "Binary file · no text preview"; return; }
@@ -145,12 +149,12 @@ export default class Viewer extends View {
             syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
         } else {
           const { lines, stage, hasHead, raw, patches } = await this.diffLines(it);
-          if (this.id !== id) return;
+          if (this.id !== id || !this.loads.use(n)) return;
           this.patches = patches ?? {}; this.stage = stage; this.hasHead = hasHead; this.raw = raw ?? null; this.ready = this.raw !== null && !hasMarkers(this.raw);
           if (this.lines && lines.join("\n") === this.lines.join("\n")) return;
           this.lines = lines; this.setLines(lines.map(l => l.length > 4000 ? l.slice(0, 4000) + "… (line truncated)" : l));
         }
-      } catch (e) { if (this.id === id) this.msg = `Cannot show this ${it.kind === "diff" ? "diff" : "file"} (binary, too large, or unreadable)`; }
+      } catch (e) { if (this.id === id && this.loads.use(n)) this.msg = `Cannot show this ${it.kind === "diff" ? "diff" : "file"} (binary, too large, or unreadable)`; }
       finally { if (this.id === id) { if (this.wantFocus) this.takeKeys(); cx.notify(); } }
     });
   }
