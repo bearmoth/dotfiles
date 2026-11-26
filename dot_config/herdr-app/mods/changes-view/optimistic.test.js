@@ -185,3 +185,38 @@ test("hear: both at once (the write was quick) ticks, then settles", () => {
   assert.equal(out.ledger.ops[0].done, out.ledger.gen);
   assert.equal(out.refresh, true);
 });
+
+// Phil's repro (live 822eef4, big repo): one viewer git add (code 0, 151 ms), no sidebar write, and
+// the sidebar went tick, untick, tick. The untick was a refresh holding git's answer from before the
+// write. Through hear(), the path git.stage / git.changed really take:
+test("viewer path: a refresh that started before the viewer's write lands with the old state and is thrown away", () => {
+  let l = ledger();
+  const r0 = l.gen; // R0 starts (the timer, the watch, anything) and reads the index: a.js not staged
+  l = hear(l, sig({ paths: ["a.js"], stage: true, op: "v1" }), null, "/r", null, 0).ledger; // git.stage: tick
+  assert.equal(box(git(" M"), l), "staged");
+  // R0 lands now, mid-write, holding " M": it must not be applied, and the box stays ticked.
+  let out = land(l, r0, 0);
+  assert.equal(out.apply, false);
+  assert.equal(box(git(" M"), out.ledger), "staged");
+  // The write ends (git.changed); R0 had it been slower lands only now: still thrown away.
+  l = hear(out.ledger, null, sig({ paths: ["a.js"], op: "v1", ok: true }), "/r", null, 0).ledger;
+  out = land(l, r0, 0);
+  assert.equal(out.apply, false);
+  assert.equal(box(git(" M"), out.ledger), "staged");
+  // The rerun starts after the write and reads "M ": applied, the tick is confirmed and dropped.
+  out = land(l, l.gen, 0);
+  assert.equal(out.apply, true);
+  assert.deepEqual(out.ledger.ops, []);
+  assert.equal(box(git("M "), out.ledger), "staged");
+});
+
+test("viewer path: a refresh that started after the tick but read before the write still can't untick", () => {
+  let l = hear(ledger(), sig({ paths: ["a.js"], stage: true, op: "v1" }), null, "/r", null, 0).ledger;
+  const r0 = l.gen; // index.lock wakes the watch: R0 starts mid-write, reads " M"
+  const early = land(l, r0, 0); // lands before git.changed: applied, but the tick is laid on top
+  assert.equal(early.apply, true);
+  assert.equal(box(git(" M"), early.ledger), "staged");
+  l = hear(early.ledger, null, sig({ paths: ["a.js"], op: "v1", ok: true }), "/r", null, 0).ledger;
+  assert.equal(land(l, r0, 0).apply, false); // or lands after git.changed: thrown away
+  assert.equal(box(git(" M"), l), "staged");
+});
