@@ -146,7 +146,11 @@ export default class Changes extends View {
       this.loading = false;
     }
     // A load left behind in another folder (a slow git, a read that never ends) must not hold this one.
-    if (!cwd || this.loading || this.busy) return;
+    // A commit ends with a refresh of its own.
+    if (!cwd || this.busy) return;
+    // Asked again mid-refresh (the watch saw lazygit or an agent, a write finished): what changed may
+    // have landed after this refresh read it, so run once more when it lands rather than drop it.
+    if (this.loading) { this.again = true; return; }
     const context = this.context, from = this.ledger.gen;
     this.loading = true;
     cx.spawn(async (cx) => {
@@ -369,7 +373,7 @@ export default class Changes extends View {
         // A failed write drops its tick at once; a good one waits for the refresh below to confirm it.
         // (After a folder switch the ledger is a new one, and this only bumps its counter.)
         this.ledger = settle(this.ledger, op, code === 0 && err === null); this.show();
-        this.announce(root, on, { paths: paths.slice(0, 40) }); if (this.loading) this.again = true; else this.refresh(cx); cx.notify(); }
+        this.announce(root, on, { paths: paths.slice(0, 40) }); this.refresh(cx); cx.notify(); }
     });
   }
 
@@ -382,7 +386,7 @@ export default class Changes extends View {
       // Its tick holds until a refresh after this confirms it (or goes at once if the write failed);
       // any other viewer write (a hunk, a side taken) still makes a refresh in flight stale.
       this.ledger = finished.op ? settle(this.ledger, finished.op, finished.ok !== false) : bump(this.ledger); this.show();
-      if (this.loading) this.again = true; else this.refresh(cx);
+      this.refresh(cx);
     }
     cx.notify();
   }
