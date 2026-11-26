@@ -1,7 +1,7 @@
 // node --test mods/changes-view  (pure helpers only; the mod itself runs inside herdr-app)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stopOf, failNote } from "./commitbox.js";
+import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stagedSnapshot, stopOf, failNote } from "./commitbox.js";
 
 test("focusStops: Stage all, tree, message, Commit, top to bottom", () => {
   assert.deepEqual(focusStops({ hasStageAll: true }), ["all", "tree", "message", "commit"]);
@@ -128,22 +128,46 @@ test("commitRequest: no message, nothing staged, conflicts, no repo, busy or ano
   assert.equal(commitRequest({ ...ready, loading: true, staged: 0 }), "no");
 });
 
-// queuedCommit: a refresh just finished and a commit was asked for while it ran.
+// queuedCommit: a refresh just finished and a commit was asked for while it ran. stagedThen is
+// stagedSnapshot when Phil pressed Commit, stagedNow is the snapshot of git's latest answer.
+const same = { sameVisit: true, loading: false, state: "commit", stagedThen: "M \ta.js", stagedNow: "M \ta.js" };
+
 test("queuedCommit: still loading (a stage asked for another refresh): keep waiting", () => {
-  assert.equal(queuedCommit({ sameVisit: true, loading: true, state: "wait" }), "wait");
+  assert.equal(queuedCommit({ ...same, loading: true, state: "wait" }), "wait");
 });
 
-test("queuedCommit: git's answer still allows it: commit", () => {
-  assert.equal(queuedCommit({ sameVisit: true, loading: false, state: "commit" }), "commit");
+test("queuedCommit: git's answer still allows it and the staged files are what Phil saw: commit", () => {
+  assert.equal(queuedCommit(same), "commit");
 });
 
 test("queuedCommit: git's answer no longer allows it: refuse out loud", () => {
-  assert.equal(queuedCommit({ sameVisit: true, loading: false, state: "no" }), "refused");
+  assert.equal(queuedCommit({ ...same, state: "no" }), "refused");
+});
+
+test("queuedCommit: something was staged or unstaged meanwhile (box, viewer, terminal): refuse", () => {
+  assert.equal(queuedCommit({ ...same, stagedNow: "M \ta.js\nM \tb.js" }), "changed");
+  assert.equal(queuedCommit({ ...same, stagedNow: "" }), "changed");
 });
 
 test("queuedCommit: Phil moved to another folder meanwhile: drop it, never commit there", () => {
-  assert.equal(queuedCommit({ sameVisit: false, loading: false, state: "commit" }), "drop");
-  assert.equal(queuedCommit({ sameVisit: false, loading: true, state: "wait" }), "drop");
+  assert.equal(queuedCommit({ ...same, sameVisit: false }), "drop");
+  assert.equal(queuedCommit({ ...same, sameVisit: false, loading: true, state: "wait" }), "drop");
+});
+
+// stagedSnapshot: what's staged, as a string to compare. Order and unstaged files don't matter.
+test("stagedSnapshot: staged and part-staged files by path, sorted; unstaged and conflicts left out", () => {
+  const files = [
+    { path: "b.js", stage: "partial" }, { path: "a.js", stage: "staged" },
+    { path: "c.js", stage: "unstaged" }, { path: "d.js", stage: "conflict" },
+  ];
+  assert.equal(stagedSnapshot(files), "a.js\tstaged\nb.js\tpartial");
+  assert.equal(stagedSnapshot([...files].reverse()), stagedSnapshot(files));
+});
+
+test("stagedSnapshot: ticking a part-staged file whole, or unticking one, changes it", () => {
+  const before = stagedSnapshot([{ path: "a.js", stage: "partial" }]);
+  assert.notEqual(stagedSnapshot([{ path: "a.js", stage: "staged" }]), before);
+  assert.notEqual(stagedSnapshot([{ path: "a.js", stage: "unstaged" }]), before);
 });
 
 // stopOf: which Tab stop holds the keyboard, from what has focus.

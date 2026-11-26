@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, ScrollHandle } from "gpui-base";
 import { openInViewer } from "./open.js";
-import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stopOf, failNote } from "./commitbox.js";
+import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stagedSnapshot, stopOf, failNote } from "./commitbox.js";
 import { ticked } from "./optimistic.js";
 import { makeTracer } from "./stagelog.js";
 import { stageState, combine, wantStage, stageArgs, stagedCount, hasMarkers, writePaths } from "./staging.js";
@@ -239,7 +239,7 @@ export default class Changes extends View {
   // "commit", "wait" (a refresh is running: the commit is queued for its answer) or "no".
   // A commit queued in this folder counts as busy, so a second Cmd+Enter doesn't queue another.
   // (One queued in a folder since left is dropped when this folder's refresh ends.)
-  queuedHere() { return Boolean(this.queued) && this.queued === this.context; }
+  queuedHere() { return Boolean(this.queued) && this.queued.context === this.context; }
   commitState() {
     return commitRequest({ message: this.message, staged: stagedCount(this.files), merging: this.merging, conflicts: this.conflictsUnder("").length, root: this.root,
       busy: this.busy || this.queuedHere(), loading: this.loading, sameFolder: this.context?.key === (key() ?? this.context?.key) });
@@ -401,16 +401,18 @@ export default class Changes extends View {
   flushCommit(cx) {
     if (!this.queued) return;
     const asked = this.queued; this.queued = null;
-    const next = queuedCommit({ sameVisit: asked === this.context, loading: this.loading, state: this.commitState() });
+    const next = queuedCommit({ sameVisit: asked.context === this.context, loading: this.loading, state: this.commitState(), stagedThen: asked.staged, stagedNow: stagedSnapshot(this.files) });
     if (next === "wait") this.queued = asked;
     else if (next === "commit") this.commit(cx);
+    else if (next === "changed") this.note = "Not committed: what's staged changed while it waited. Check it and commit again.";
     else if (next === "refused") this.note = "Not committed: the changes moved while git was reading. Check them and commit again.";
   }
 
   commit(cx) {
     const state = this.commitState();
     // A refresh is running: commit once it lands (flushCommit), not silently never.
-    if (state === "wait") { this.queued = this.context; this.note = null; cx.notify(); return; }
+    // What's staged now is what Phil means to commit: a stage during the wait refuses it (flushCommit).
+    if (state === "wait") { this.queued = { context: this.context, staged: stagedSnapshot(this.files) }; this.note = null; cx.notify(); return; }
     if (state !== "commit") return;
     const root = this.root, on = this.on, context = this.context, message = this.message.trim();
     this.busy = true; this.note = null;

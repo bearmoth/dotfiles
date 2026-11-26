@@ -52,11 +52,20 @@ export function commitRequest({ message, staged, merging, conflicts, root, busy,
 
 // A refresh has finished and a commit was asked for while one ran. `state` is commitRequest's
 // answer now. Waits on while another refresh runs (a stage made meanwhile asks for one), and is
-// dropped if Phil has moved to another folder: it must never commit somewhere else.
-export function queuedCommit({ sameVisit, loading, state }) {
+// dropped if Phil has moved to another folder: it must never commit somewhere else. If what's
+// staged is no longer what Phil saw when he pressed Commit (a box ticked during the wait, a hunk
+// staged in the viewer, `git add` in a terminal), it is refused rather than commit a surprise.
+export function queuedCommit({ sameVisit, loading, state, stagedThen, stagedNow }) {
   if (!sameVisit) return "drop";
   if (loading) return "wait";
-  return state === "commit" ? "commit" : "refused";
+  if (state !== "commit") return "refused";
+  return stagedThen === stagedNow ? "commit" : "changed";
+}
+
+// What's staged, to compare across a wait: each staged or part-staged file with its state.
+// (A hunk staged on a file that stays part-staged doesn't show here; that needs the index.)
+export function stagedSnapshot(files) {
+  return files.filter((f) => f.stage === "staged" || f.stage === "partial").map((f) => `${f.path}\t${f.stage}`).sort().join("\n");
 }
 
 // Which Tab stop holds the keyboard. Stage all that vanished while focused (everything got
