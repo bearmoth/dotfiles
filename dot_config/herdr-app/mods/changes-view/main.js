@@ -293,19 +293,21 @@ export default class Changes extends View {
 
   // Rows for one folder's contents: folders first, then files, each by name. A folder holding
   // only one folder shares its row ("a/b"), so deep paths don't push every change far right.
+  // Every row's checkbox sits at its right edge, so they form one column whatever the depth;
+  // the name truncates before it. pr(10) keeps the boxes clear of the scrollbar overlay.
   rows(node, prefix, depth, parent, out, t, focusedNow) {
     for (const [name, d] of [...node.dirs].sort(byName)) {
       let label = name, path = prefix ? `${prefix}/${name}` : name, n = d;
       while (!n.files.length && n.dirs.size === 1) { const [[c, cd]] = n.dirs; label += `/${c}`; path += `/${c}`; n = cd; }
       const open = !this.collapsed.has(path), cur = focusedNow && this.cursor === path;
       this.order.push({ path, dir: true, parent }); this.dirStates.set(path, n.stage);
-      out.push(h_flex().id(`change-dir-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer()
+      out.push(h_flex().id(`change-dir-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(10).gap(7).items_center().rounded(7).cursor_pointer()
         .border_1().border_color(cur ? t.accent : "#00000000").hover(s => s.bg(t.hover))
         .on_click((_e, cx) => { this.cursor = path; this.toggle(path); cx.notify(); })
-        .child(this.checkbox(`check-dir-${path}`, n.stage, t, cx => this.toggleRow({ path, dir: true }, cx)))
         .child(svg(`mods/changes-view/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim))
         .child(svg("mods/changes-view/folder.svg").size(14).flex_none().text_color(t.muted))
-        .child(div().flex_1().min_w(0).truncate().child(label)));
+        .child(div().flex_1().min_w(0).truncate().child(label))
+        .child(this.checkbox(`check-dir-${path}`, n.stage, t, cx => this.toggleRow({ path, dir: true }, cx))));
       if (open) this.rows(n, path, depth + 1, path, out, t, focusedNow);
     }
     for (const { name, file: f } of [...node.files].sort((a, b) => a.name.localeCompare(b.name))) out.push(this.fileRow(f, name, depth, parent, t, focusedNow));
@@ -327,17 +329,18 @@ export default class Changes extends View {
   fileRow(f, name, depth, parent, t, focusedNow) {
       const shown = this.open === f.path, cur = focusedNow && this.cursor === f.path, box = f.stage === "conflict" && f.ready ? "unstaged" : f.stage;
       this.order.push({ path: f.path, dir: false, parent });
-      return h_flex().id(`change-${f.path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer()
+      return h_flex().id(`change-${f.path}`).h(28).flex_none().pl(8 + depth * 18).pr(10).gap(7).items_center().rounded(7).cursor_pointer()
         .border_1().border_color(cur ? t.accent : "#00000000").when(shown, (e) => e.bg(t.selected)).hover((s) => s.bg(shown ? t.selected : t.hover))
         .on_click((_e, cx) => this.pick(f.path, cx))
-        .child(this.checkbox(`check-${f.path}`, box, t, cx => this.toggleRow({ path: f.path, dir: false }, cx)))
         .child(div().w(12).flex_none())
         .child(div().flex_1().min_w(0).truncate().child(name))
-        // A conflict with no markers left: its empty box marks it resolved.
-        .when(f.stage === "conflict" && f.ready, (e) => e.child(div().text_size(10).text_color(t.ansi2).child("ready")))
-        .when(f.add > 0, (e) => e.child(div().text_size(11).text_color(t.ansi2).child(`+${f.add}`)))
-        .when(f.del > 0, (e) => e.child(div().text_size(11).text_color(t.ansi1).child(`−${f.del}`)))
-        .child(div().w(12).flex_none().text_right().text_size(11).text_color(f.status === "A" || f.status === "?" ? t.ansi2 : f.status === "D" || f.status === "U" ? t.ansi1 : t.blocked).child(f.status));
+        // A conflict with no markers left: its empty box marks it resolved. flex_none: the name
+        // truncates first, never these.
+        .when(f.stage === "conflict" && f.ready, (e) => e.child(div().flex_none().text_size(10).text_color(t.ansi2).child("ready")))
+        .when(f.add > 0, (e) => e.child(div().flex_none().text_size(11).text_color(t.ansi2).child(`+${f.add}`)))
+        .when(f.del > 0, (e) => e.child(div().flex_none().text_size(11).text_color(t.ansi1).child(`−${f.del}`)))
+        .child(div().w(12).flex_none().text_right().text_size(11).text_color(f.status === "A" || f.status === "?" ? t.ansi2 : f.status === "D" || f.status === "U" ? t.ansi1 : t.blocked).child(f.status))
+        .child(this.checkbox(`check-${f.path}`, box, t, cx => this.toggleRow({ path: f.path, dir: false }, cx)));
   }
 
   // Show a file's diff in the viewer pane (the row stays highlighted) and hand it the keyboard.
