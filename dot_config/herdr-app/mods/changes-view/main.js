@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, ScrollHandle } from "gpui-base";
 import { openInViewer } from "./open.js";
-import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stagedSnapshot, stopOf, failNote } from "./commitbox.js";
+import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stagedSnapshot, notCommitted, stopOf, failNote } from "./commitbox.js";
 import { ticked } from "./optimistic.js";
 import { makeTracer } from "./stagelog.js";
 import { stageState, combine, wantStage, stageArgs, stagedCount, hasMarkers, writePaths } from "./staging.js";
@@ -78,7 +78,7 @@ function tree(files) {
 const byName = (a, b) => a[0].localeCompare(b[0]);
 export default class Changes extends View {
   init(_props, cx) {
-    this.files = []; this.tree = tree([]); this.collapsed = new Set(); this.order = []; this.message = ""; this.drafts = new Map(); this.handle = cx.focus_handle(); this.allHandle = cx.focus_handle(); this.commitHandle = cx.focus_handle(); this.prefilled = new Map(); this.offered = new Map(); this.pending = 0; this.seenGit = shared("git.changed") ?? 0; this.seenStage = shared("git.stage") ?? ""; this.scroll = ScrollHandle.new(); this.cursor = null;
+    this.files = []; this.tree = tree([]); this.collapsed = new Set(); this.order = []; this.message = ""; this.drafts = new Map(); this.handle = cx.focus_handle(); this.allHandle = cx.focus_handle(); this.commitHandle = cx.focus_handle(); this.prefilled = new Map(); this.offered = new Map(); this.missed = new Map(); this.pending = 0; this.seenGit = shared("git.changed") ?? 0; this.seenStage = shared("git.stage") ?? ""; this.scroll = ScrollHandle.new(); this.cursor = null;
     // Keyboard: pane.go (cmd-h/j/k/l) or cmd-g (via tabbar, a shared timestamp) gives this view
     // the keyboard. keys.json "mod:changes-view" routes cmd-h/j/k/l here so leaving repaints at once.
     this.asked = shared("changes-view.focus") ?? 0;
@@ -240,10 +240,11 @@ export default class Changes extends View {
   // A commit queued in this folder counts as busy, so a second Cmd+Enter doesn't queue another.
   // (One queued in a folder since left is dropped when this folder's refresh ends.)
   queuedHere() { return Boolean(this.queued) && this.queued.context === this.context; }
-  commitState() {
-    return commitRequest({ message: this.message, staged: stagedCount(this.files), merging: this.merging, conflicts: this.conflictsUnder("").length, root: this.root,
-      busy: this.busy || this.queuedHere(), loading: this.loading, sameFolder: this.context?.key === (key() ?? this.context?.key) });
+  commitInputs() {
+    return { message: this.message, staged: stagedCount(this.files), merging: this.merging, conflicts: this.conflictsUnder("").length, root: this.root,
+      busy: this.busy || this.queuedHere(), loading: this.loading, sameFolder: this.context?.key === (key() ?? this.context?.key) };
   }
+  commitState() { return commitRequest(this.commitInputs()); }
   // Enabled during a refresh too: pressing it then queues the commit rather than doing nothing.
   canCommit() { return this.commitState() !== "no"; }
   // Tab (dir 1) and shift-tab (dir -1).
@@ -398,14 +399,19 @@ export default class Changes extends View {
   stageAll(cx) { if (this.files.some(f => f.stage !== "conflict")) this.stage(writePaths(this.files, ""), this.tree.stage !== "staged", cx); }
 
   // Run a commit asked for during a refresh, once git's answer is in (called as each refresh ends).
+  // One dropped because Phil switched folders leaves a note for that folder, shown when he's back.
   flushCommit(cx) {
-    if (!this.queued) return;
-    const asked = this.queued; this.queued = null;
-    const next = queuedCommit({ sameVisit: asked.context === this.context, loading: this.loading, state: this.commitState(), stagedThen: asked.staged, stagedNow: stagedSnapshot(this.files) });
-    if (next === "wait") this.queued = asked;
-    else if (next === "commit") this.commit(cx);
-    else if (next === "changed") this.note = "Not committed: what's staged changed while it waited. Check it and commit again.";
-    else if (next === "refused") this.note = "Not committed: the changes moved while git was reading. Check them and commit again.";
+    if (this.queued) {
+      const asked = this.queued; this.queued = null;
+      const inputs = this.commitInputs();
+      const next = queuedCommit({ sameVisit: asked.context === this.context, loading: this.loading, state: commitRequest(inputs), stagedThen: asked.staged, stagedNow: stagedSnapshot(this.files) });
+      if (next === "wait") this.queued = asked;
+      else if (next === "commit") this.commit(cx);
+      else if (next === "drop") this.missed.set(asked.context.key, notCommitted(next, inputs));
+      else this.note = notCommitted(next, inputs);
+    }
+    const missed = this.missed.get(this.context?.key);
+    if (missed) { this.missed.delete(this.context.key); this.note = missed; }
   }
 
   commit(cx) {

@@ -1,7 +1,7 @@
 // node --test mods/changes-view  (pure helpers only; the mod itself runs inside herdr-app)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stagedSnapshot, stopOf, failNote } from "./commitbox.js";
+import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stagedSnapshot, notCommitted, stopOf, failNote } from "./commitbox.js";
 
 test("focusStops: Stage all, tree, message, Commit, top to bottom", () => {
   assert.deepEqual(focusStops({ hasStageAll: true }), ["all", "tree", "message", "commit"]);
@@ -168,6 +168,29 @@ test("stagedSnapshot: ticking a part-staged file whole, or unticking one, change
   const before = stagedSnapshot([{ path: "a.js", stage: "partial" }]);
   assert.notEqual(stagedSnapshot([{ path: "a.js", stage: "staged" }]), before);
   assert.notEqual(stagedSnapshot([{ path: "a.js", stage: "unstaged" }]), before);
+});
+
+// notCommitted: the note when a queued commit doesn't run, naming the real reason.
+test("notCommitted: refused names what commitRequest objected to", () => {
+  assert.equal(notCommitted("refused", { ...ready, message: "" }), "Not committed: the message is empty.");
+  assert.equal(notCommitted("refused", { ...ready, conflicts: 1 }), "Not committed: 1 conflict to resolve first.");
+  assert.equal(notCommitted("refused", { ...ready, conflicts: 3 }), "Not committed: 3 conflicts to resolve first.");
+  assert.equal(notCommitted("refused", { ...ready, staged: 0 }), "Not committed: nothing is staged any more.");
+  assert.equal(notCommitted("refused", { ...ready, root: null }), "Not committed: this folder is no longer a git repository.");
+});
+
+test("notCommitted: a merge with nothing staged isn't 'nothing staged'", () => {
+  assert.notEqual(notCommitted("refused", { ...ready, staged: 0, merging: true, message: "" }), "Not committed: nothing is staged any more.");
+});
+
+test("notCommitted: staged files changed, or Phil switched folders", () => {
+  assert.equal(notCommitted("changed", ready), "Not committed: what's staged changed while it waited. Check it and commit again.");
+  assert.equal(notCommitted("drop", ready), "Not committed: you switched folders before it could run.");
+});
+
+test("notCommitted: a commit that runs, or still waits, has no note", () => {
+  assert.equal(notCommitted("commit", ready), null);
+  assert.equal(notCommitted("wait", ready), null);
 });
 
 // stopOf: which Tab stop holds the keyboard, from what has focus.

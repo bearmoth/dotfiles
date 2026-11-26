@@ -68,6 +68,20 @@ export function stagedSnapshot(files) {
   return files.filter((f) => f.stage === "staged" || f.stage === "partial").map((f) => `${f.path}\t${f.stage}`).sort().join("\n");
 }
 
+// The note when a queued commit doesn't run (queuedCommit's outcome), with the real reason.
+// The inputs are commitRequest's. A dropped one is kept per folder and shown on return.
+export function notCommitted(outcome, { message, staged, merging, conflicts, root }) {
+  if (outcome === "drop") return "Not committed: you switched folders before it could run.";
+  if (outcome === "changed") return "Not committed: what's staged changed while it waited. Check it and commit again.";
+  if (outcome !== "refused") return null;
+  const why = !root ? "this folder is no longer a git repository"
+    : !message.trim() ? "the message is empty"
+    : conflicts ? `${conflicts} conflict${conflicts === 1 ? "" : "s"} to resolve first`
+    : !(staged || merging) ? "nothing is staged any more"
+    : "the changes moved while git was reading";
+  return `Not committed: ${why}.`;
+}
+
 // Which Tab stop holds the keyboard. Stage all that vanished while focused (everything got
 // committed) counts as the tree, so the tree's keys keep working; render moves the focus there.
 export function stopOf({ typing, all, commit, hasStageAll }) {
