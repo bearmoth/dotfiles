@@ -94,10 +94,10 @@ export default class Viewer extends View {
     this.seenGit = heard.seen;
     const mine = it && id === this.id ? heard.items.filter(s => sameRepo(s, it.root, it.on)) : [];
     for (const s of mine) {
-      // A write from the sidebar that reached this file and failed says so here too; one that works clears it.
+      // A write from the sidebar that reached this file and failed says so here too; one that works
+      // clears any earlier failure shown here, this pane's own included.
       if (!covers(s.paths, it.rel)) continue;
-      if (s.error) this.stageError = this.heardError = s.error;
-      else if (this.stageError && this.stageError === this.heardError) this.stageError = this.heardError = null;
+      this.stageError = s.error || null;
     }
     if (mine.length && it.kind === "diff") cx.timer.after(0, cx => { if (this.id === id) this.load(it, id, cx); });
     if (id === this.id) return;
