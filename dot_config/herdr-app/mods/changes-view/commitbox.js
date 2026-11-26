@@ -65,9 +65,11 @@ export function stopOf({ typing, all, commit, hasStageAll }) {
   return typing ? "message" : all && hasStageAll ? "all" : commit ? "commit" : "tree";
 }
 
-// A failed commit as a one-line note: git (or 1Password signing) can print several lines, and
-// the last says what happened.
+// A failed commit as a one-line note. git can print several lines. A signing failure (1Password
+// locked, gpg) always ends in the same "fatal: failed to write commit object", so the signer's own
+// "error: …" line is the one that says what to do; otherwise the last line says what happened.
 export function failNote(e) {
   const lines = String(e).replace(/^Error: /, "").split("\n").map((l) => l.trim()).filter(Boolean);
-  return `Commit failed: ${lines[lines.length - 1] ?? "unknown error"}`;
+  const said = lines.find((l) => /^error: \S/.test(l));
+  return `Commit failed: ${said ? said.slice("error: ".length) : lines[lines.length - 1] ?? "unknown error"}`;
 }

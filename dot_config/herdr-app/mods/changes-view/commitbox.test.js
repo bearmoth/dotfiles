@@ -159,10 +159,24 @@ test("stopOf: Stage all hidden while it had focus counts as the tree, so j/k sti
   assert.equal(stopOf({ typing: false, all: true, commit: false, hasStageAll: false }), "tree");
 });
 
-// failNote: a failed commit's one-line note.
-test("failNote: no 'Error: ' prefix; a multi-line git error shows its last line", () => {
+// failNote: a failed commit's one-line note. The fixtures are git 2.56's own output, captured from
+// `git commit` with a stand-in gpg.ssh.program / gpg.program that fails: git prints the signer's
+// stderr as "error: …", then the same generic fatal line for every signing failure.
+test("failNote: a signing failure names the signer's error, not git's generic last line", () => {
+  // op-ssh-sign (1Password locked or the prompt dismissed).
+  const op = new Error("error: 1Password: agent returned an error\n\nfatal: failed to write commit object");
+  assert.equal(failNote(op), "Commit failed: 1Password: agent returned an error");
+  const gpg = new Error("error: gpg failed to sign the data:\n(no gpg output)\nfatal: failed to write commit object");
+  assert.equal(failNote(gpg), "Commit failed: gpg failed to sign the data:");
+});
+
+test("failNote: a signer that said nothing falls back to git's last line", () => {
+  assert.equal(failNote(new Error("error: \nfatal: failed to write commit object")), "Commit failed: fatal: failed to write commit object");
+});
+
+test("failNote: other failures show their last line, without the 'Error: ' prefix", () => {
   assert.equal(failNote(new Error("nothing to commit")), "Commit failed: nothing to commit");
-  const signing = new Error("error: 1Password: agent returned an error\nerror: gpg failed to sign the data\nfatal: failed to write commit object\n");
-  assert.equal(failNote(signing), "Commit failed: fatal: failed to write commit object");
+  const who = new Error("Author identity unknown\n\n*** Please tell me who you are.\n\nfatal: unable to auto-detect email address (got 'phil@mac.(none)')");
+  assert.equal(failNote(who), "Commit failed: fatal: unable to auto-detect email address (got 'phil@mac.(none)')");
   assert.equal(failNote("plain string"), "Commit failed: plain string");
 });
