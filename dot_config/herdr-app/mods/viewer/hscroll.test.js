@@ -1,7 +1,7 @@
 // node --test mods/viewer  (sideways scrolling math for the side-by-side diff)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clampShift, maxShift, sideways, thumb } from "./hscroll.js";
+import { clampShift, maxShift, sideways, thumb, limits, drawShift } from "./hscroll.js";
 
 test("clampShift keeps the offset within [0, max]", () => {
   assert.equal(clampShift(-5, 100), 0);
@@ -58,4 +58,19 @@ test("thumb: never thinner than the minimum, never past the track", () => {
   assert.equal(t.width, 24);
   assert.equal(t.left, 776);
   assert.deepEqual(thumb(0, 1, 400, 20), { left: 0, width: 20 });
+});
+
+test("limits: each kind of row has its own limit; the larger drives input and the thumb", () => {
+  // A staged new file with one long line (full width) above short pairs.
+  const l = limits({ pair: { content: 563, visible: 540 }, full: { content: 2128, visible: 1141 } });
+  assert.deepEqual(l, { pair: 23, full: 987, max: 987, visible: 1141 });
+  // The reverse: long pairs, short full-width rows.
+  assert.deepEqual(limits({ pair: { content: 1540, visible: 540 }, full: { content: 300, visible: 1141 } }), { pair: 1000, full: 0, max: 1000, visible: 540 });
+  assert.deepEqual(limits({ pair: { content: 100, visible: 540 }, full: { content: 100, visible: 1141 } }), { pair: 0, full: 0, max: 0, visible: 540 });
+});
+
+test("drawShift: a kind stops at its own end instead of scrolling into blank space, in whole px", () => {
+  assert.equal(drawShift(987, 23), 23);
+  assert.equal(drawShift(10.4, 23), 10);
+  assert.equal(drawShift(500, 0), 0);
 });

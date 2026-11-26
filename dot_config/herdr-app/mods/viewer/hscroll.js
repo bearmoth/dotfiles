@@ -10,6 +10,18 @@ export const clampShift = (x, max) => Math.max(0, Math.min(max, x));
 // width, over each kind of row ({ content, visible } in px: the halves, and full-width rows).
 export const maxShift = (widths) => Math.max(0, ...widths.map(w => Math.ceil(w.content - w.visible)));
 
+// The limits for side by side: the halves' (pair) and full-width rows' (full) own, each from
+// { content, visible } px. max, the larger, bounds the shared offset; visible is the code width of
+// the kind that set it, for the thumb.
+export function limits({ pair, full }) {
+  const p = maxShift([pair]), f = maxShift([full]);
+  return { pair: p, full: f, max: Math.max(p, f), visible: f > p ? full.visible : pair.visible };
+}
+
+// How far one kind of row is drawn shifted: the shared offset, stopped at that kind's own limit so
+// its text never scrolls out of sight while the other kind still has more. Whole px.
+export const drawShift = (x, limit) => Math.round(Math.min(x, limit));
+
 // The sideways part of a wheel or trackpad event, as px to add to the offset. GPUI deltas run
 // opposite to the offset (revealing the right is negative). delta.x covers trackpads, and
 // Shift+wheel on macOS, which arrives as x. Elsewhere Shift+wheel arrives as y: vertical says so,

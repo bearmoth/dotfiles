@@ -6,7 +6,7 @@ import { v_flex, h_flex, Editor, EditorState, Scrollbar, v_virtual_list, Virtual
 import { props, shared, exec, readTextFile, writeTextFile, watchFolder, theme, settings, nextCommand, checking } from "herdr";
 import { SECTION, countLines, diffRows, sectionAt, conflictLines, capLines, resolveBlock, splitPatch, hunkPatch, sideBySide } from "./diff.js";
 import { stageState, wantStage, stageArgs, isConflict, hasMarkers } from "./staging.js";
-import { clampShift, maxShift, sideways, thumb } from "./hscroll.js";
+import { clampShift, sideways, thumb, limits, drawShift } from "./hscroll.js";
 
 // A theme colour at a given alpha ("30" hex): works for #rrggbb and #rrggbbaa alike.
 const tint = (color, alpha) => /^#[0-9a-f]{6}$/i.test(color) ? color + alpha : /^#[0-9a-f]{8}$/i.test(color) ? color.slice(0, 7) + alpha : color;
@@ -262,7 +262,7 @@ export default class Viewer extends View {
   }
 
   // Side by side's code text: no … truncation; the cell clips and the text moves left by the offset.
-  shifted(text) { return h_flex().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().child(div().flex_none().ml(-(this.shift ?? 0)).child(text)); }
+  shifted(text, x) { return h_flex().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().child(div().flex_none().ml(-x).child(text)); }
 
   // Side by side when each half fits at least 48 columns of code with its number and sign (it fits
   // the usual ~1000px viewer); else inline. Above that the halves share the pane and grow with it.
@@ -289,7 +289,7 @@ export default class Viewer extends View {
         return h_flex().flex_1().min_w(0).h_full().gap(10).items_center().when(Boolean(shade), (e) => e.bg(tint(shade, "48")))
           .child(div().w(this.gutter(size)).flex_none().text_right().text_color(t.dim).child(cell.number === undefined ? "" : String(cell.number)))
           .child(div().w(this.signWidth(size)).flex_none().text_color(cell.kind === "+" ? t.ansi2 : t.ansi1).child(cell.kind === " " ? "" : cell.kind))
-          .child(this.shifted(cell.text));
+          .child(this.shifted(cell.text, this.shift?.pair ?? 0));
       };
       return h_flex().w_full().h(height).flex_none().when(cur, (e) => e.bg(t.selected))
         .child(half(left)).child(div().w(1).h_full().flex_none().bg(t.border)).child(half(right));
@@ -322,7 +322,7 @@ export default class Viewer extends View {
       .child(div().w(this.gutter(size) - (side ? 13 : 0)).flex_none().text_right().text_color(side && kind !== "|" ? tint(t.foreground, "b3") : t.dim).child(number === undefined ? "" : String(number)))
       .child(div().w(this.signWidth(size)).flex_none().text_color(kind === "+" ? t.ansi2 : t.ansi1).child(kind === "+" || kind === "-" ? kind : ""))
       // Inline, the whole diff scrolls sideways natively; a full-width row in side by side shifts with the halves.
-      .child(this.shift === null ? div().flex_1().min_w(0).truncate().child(text) : this.shifted(text));
+      .child(this.shift === null ? div().flex_1().min_w(0).truncate().child(text) : this.shifted(text, this.shift.full));
   }
 
   // Use … buttons for each conflict block whose <<<<<<< row is on screen. Drawn over the list
@@ -375,10 +375,12 @@ export default class Viewer extends View {
     // resize or a font-size change never leaves it past the end.
     if (split !== this.wasSplit) { this.wasSplit = split; this.splitX = 0; }
     const fixed = this.gutter(size) + this.signWidth(size) + 20, cw = charWidth(size), halfCode = (this.paneWidth - 1) / 2 - fixed;
-    this.splitMax = split ? maxShift([{ content: this.splitCols.pair * cw + SHIFT_PAD, visible: halfCode }, { content: this.splitCols.full * cw + SHIFT_PAD, visible: this.paneWidth - fixed }]) : 0;
+    // Halves and full-width rows each stop at their own end; the larger limit bounds the offset.
+    const lim = split ? limits({ pair: { content: this.splitCols.pair * cw + SHIFT_PAD, visible: halfCode }, full: { content: this.splitCols.full * cw + SHIFT_PAD, visible: this.paneWidth - fixed } }) : null;
+    this.splitMax = lim?.max ?? 0;
     this.splitX = clampShift(this.splitX, this.splitMax);
-    this.shift = split ? Math.round(this.splitX) : null;
-    const bar = split ? thumb(this.splitX, this.splitMax, halfCode, this.paneWidth) : null;
+    this.shift = lim && { pair: drawShift(this.splitX, lim.pair), full: drawShift(this.splitX, lim.full) };
+    const bar = lim && thumb(this.splitX, lim.max, lim.visible, this.paneWidth);
     const header = h_flex().h(30).flex_none().px(12).gap(6).items_center().border_b(1).border_color(t.border).text_size(12)
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(it ? it.rel : ""))
       .when(it?.kind === "diff" && this.stage === "conflict" && !this.ready, el => {

@@ -296,13 +296,15 @@ Changes mod could silently hide the whole Not staged section.
     arrives as x. It lets the event go on, so the list still scrolls vertically, diagonals
     included. Shift+vertical wheel (Linux) is treated as sideways, and that event is stopped so
     the list doesn't also move down.
-  - **Limits:** the offset is clamped to `[0, max]`. `max` is the widest line, on either side or
-    on a full-width row, minus the code width visible there, plus a little room for the vertical
-    scrollbar. It is re-clamped every frame, which covers resizes and font-size changes. It goes
+  - **Limits:** each kind of row has its own limit: the widest line minus the code width visible
+    there, plus a little room for the vertical scrollbar. One limit covers the halves and one covers
+    full-width rows. The shared offset is clamped to `[0, max]`, the larger of the two. Each kind is
+    drawn at `min(offset, its own limit)`. So in a mixed file, the short pairs stop at their end
+    while a long full-width line scrolls on, and the reverse too; neither scrolls into blank space. It is re-clamped every frame, which covers resizes and font-size changes. It goes
     back to 0 when another file opens or the layout flips. A reload of the same file keeps it.
   - **Indicator:** a thin, non-interactive thumb along the bottom of the body. Its width is the
-    visible share and its position is the offset. It isn't drawn when nothing overflows.
-  - The math (`clampShift`, `maxShift`, `sideways`, `thumb`) is in `hscroll.js`, pure and tested.
+    visible share of the kind that set `max`, and its position is the offset. It isn't drawn when nothing overflows.
+  - The math (`clampShift`, `maxShift`, `limits`, `drawShift`, `sideways`, `thumb`) is in `hscroll.js`, pure and tested.
   - **Inline is unchanged.** It keeps its native sideways scroll.
 
 ### Later, if needed
