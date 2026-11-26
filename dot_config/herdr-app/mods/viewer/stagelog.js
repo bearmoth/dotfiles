@@ -186,7 +186,9 @@ export function mismatch(r) {
 }
 
 const dt = (a, b) => (a != null && b != null ? b - a : null);
-const iso = (t) => { try { return new Date(t).toISOString(); } catch { return null; } };
+// Local time, to match against "I clicked around 10:15" (t is the exact epoch ms).
+const pad = (n, w = 2) => String(n).padStart(w, "0");
+const iso = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`; };
 
 // begin() at the click, with what the screen shows (before any tick of its own); before() just
 // before the write runs (it reads git, and never throws); end() when the write is done: it reads

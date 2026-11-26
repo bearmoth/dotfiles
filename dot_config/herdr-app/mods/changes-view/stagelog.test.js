@@ -192,6 +192,8 @@ test("tracer: a sidebar unstage logs the screen, git before and after, the timin
   await tick();
   const [main, follow] = r.lines();
   assert.equal(main.op, "s1"); assert.equal(main.who, "sidebar"); assert.equal(main.t, 1e9);
+  assert.match(main.time, /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}$/); // local time, for matching to a click
+  assert.equal(new Date(main.time.replace(" ", "T")).getTime(), 1e9);
   assert.deepEqual(main.screen, { files: { "src/a/b.js": "M ", "src/a/c.js": "M " }, dirs: { "src/a": "staged" } });
   assert.deepEqual(main.git.before, { "src/a/b.js": "M ", "src/a/c.js": "M*" });
   assert.deepEqual(main.git.after, { "src/a/b.js": " M", "src/a/c.js": "M*" });
