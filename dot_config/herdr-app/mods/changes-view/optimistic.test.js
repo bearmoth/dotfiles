@@ -138,3 +138,50 @@ test("ledger: settling a write it never saw (another folder's) only bumps the co
   assert.equal(out.gen, l.gen + 1);
   assert.deepEqual(out.ops, l.ops);
 });
+
+// hear(): the sidebar's side of the viewer's signals (git.stage, then git.changed).
+import { hear } from "./optimistic.js";
+import { signal, decode } from "./signals.js";
+
+const sig = (body) => decode(signal({ root: "/r", on: null, ...body }));
+
+test("hear: the viewer's 'about to stage' ticks its file here at once", () => {
+  const out = hear(ledger(), sig({ paths: ["a.js"], stage: true, op: "v1" }), null, "/r", null, 5);
+  assert.equal(out.refresh, false);
+  assert.equal(box(git(" M"), out.ledger), "staged");
+  assert.equal(out.ledger.ops[0].from, "viewer");
+});
+
+test("hear: another repo's (or machine's) signals change nothing", () => {
+  const l = ledger();
+  assert.equal(hear(l, sig({ paths: ["a.js"], stage: true, op: "v1" }), sig({ op: "v1" }), "/other", null, 0), null);
+  assert.equal(hear(l, sig({ paths: ["a.js"], stage: true, op: "v1" }), null, "/r", "box", 0), null);
+  assert.equal(hear(l, null, null, "/r", null, 0), null);
+});
+
+test("hear: 'done' keeps a good tick until a refresh confirms it, and asks for that refresh", () => {
+  let l = hear(ledger(), sig({ paths: ["a.js"], stage: true, op: "v1" }), null, "/r", null, 0).ledger;
+  const out = hear(l, null, sig({ paths: ["a.js"], op: "v1", ok: true }), "/r", null, 0);
+  assert.equal(out.refresh, true);
+  assert.equal(box(git(" M"), out.ledger), "staged");
+  assert.equal(out.note, null); // it worked: clears an earlier failure note
+});
+
+test("hear: a failed viewer write drops its tick and says why, naming the file", () => {
+  let l = hear(ledger(), sig({ paths: ["a.js"], stage: true, op: "v1" }), null, "/r", null, 0).ledger;
+  const out = hear(l, null, sig({ paths: ["a.js"], op: "v1", ok: false, error: "Stage failed: git is busy · try again" }), "/r", null, 0);
+  assert.equal(box(git(" M"), out.ledger), "unstaged");
+  assert.equal(out.note, "a.js: Stage failed: git is busy · try again");
+});
+
+test("hear: a write with no tick of its own (a hunk) still makes a refresh in flight stale; a good one clears the note", () => {
+  const l = ledger(), out = hear(l, null, sig({ paths: ["a.js"] }), "/r", null, 0);
+  assert.equal(out.ledger.gen, l.gen + 1);
+  assert.equal(out.note, null);
+});
+
+test("hear: both at once (the write was quick) ticks, then settles", () => {
+  const out = hear(ledger(), sig({ paths: ["a.js"], stage: true, op: "v1" }), sig({ paths: ["a.js"], op: "v1", ok: true }), "/r", null, 0);
+  assert.equal(out.ledger.ops[0].done, out.ledger.gen);
+  assert.equal(out.refresh, true);
+});

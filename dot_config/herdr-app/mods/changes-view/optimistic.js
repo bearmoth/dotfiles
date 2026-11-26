@@ -1,5 +1,6 @@
 // Pure helper, no herdr imports (`node --test mods/changes-view` covers it).
 import { stageState, isConflict } from "./staging.js";
+import { sameRepo } from "./signals.js";
 
 // What the file list will look like once a stage or unstage lands, so the checkboxes can change the
 // moment they are clicked instead of after git and a whole-repo refresh. `paths` are what the write
@@ -53,3 +54,18 @@ export function land(l, from, now) {
 
 // What the boxes show: git's last answer with the unconfirmed writes laid on top, in click order.
 export const shown = (files, l) => l.ops.reduce((out, o) => ticked(out, o.paths, o.stage), files);
+
+// The sidebar hearing the viewer (signals.js): `starting` (git.stage) ticks its file now; `finished`
+// (git.changed) settles that tick, or for a write with no tick (a hunk, a side taken) still makes
+// a refresh in flight stale, and asks for a refresh. null when neither is about this repo. note:
+// a failed write's message (naming its file), null when a write worked (clear an earlier one),
+// undefined to leave the note alone.
+export function hear(l, starting, finished, root, on, now) {
+  const start = sameRepo(starting, root, on) && Array.isArray(starting.paths), end = sameRepo(finished, root, on);
+  if (!start && !end) return null;
+  if (start) l = issue(l, { id: starting.op ?? starting.n, paths: starting.paths, stage: Boolean(starting.stage), from: "viewer", t: now });
+  if (!end) return { ledger: l, refresh: false, note: undefined };
+  l = finished.op ? settle(l, finished.op, finished.ok !== false) : bump(l);
+  const note = finished.error ? (finished.paths?.length === 1 ? `${finished.paths[0]}: ${finished.error}` : finished.error) : null;
+  return { ledger: l, refresh: true, note };
+}

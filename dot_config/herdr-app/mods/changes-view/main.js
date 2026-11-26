@@ -2,9 +2,9 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, ScrollHandle } from "gpui-base";
 import { openInViewer } from "./open.js";
 import { focusStops, nextStop, mergeMessage } from "./commitbox.js";
-import { ledger, issue, settle, bump, land, shown } from "./optimistic.js";
+import { ledger, issue, settle, land, shown, hear } from "./optimistic.js";
 import { makeTracer } from "./stagelog.js";
-import { signal, decode, sameRepo, gitError } from "./signals.js";
+import { signal, decode, gitError } from "./signals.js";
 import { extraWatch, watcher } from "./watch.js";
 import { stageState, combine, wantStage, stageArgs, stagedCount, hasMarkers, writePaths } from "./staging.js";
 // Stock Changes, but picking a file opens its diff in the tab's viewer pane (mods/viewer)
@@ -381,21 +381,16 @@ export default class Changes extends View {
     });
   }
 
-  // The viewer is about to write (starting: tick its file now) or has written (finished: refresh).
+  // The viewer is about to write (tick its file now) or has written (settle that, refresh): optimistic.js.
   heard(starting, finished, cx) {
-    if (sameRepo(starting, this.root, this.on) && Array.isArray(starting.paths)) {
-      this.ledger = issue(this.ledger, { id: starting.op ?? starting.n, paths: starting.paths, stage: Boolean(starting.stage), from: "viewer", t: Date.now() }); this.show();
-    }
-    if (sameRepo(finished, this.root, this.on)) {
-      // Its tick holds until a refresh after this confirms it (or goes at once if the write failed);
-      // any other viewer write (a hunk, a side taken) still makes a refresh in flight stale.
-      this.ledger = finished.op ? settle(this.ledger, finished.op, finished.ok !== false) : bump(this.ledger); this.show();
-      // A write that failed in the viewer shows here too (Phil may have moved on to another file);
-      // the next one that works clears it.
-      if (finished.error) this.note = this.heardNote = finished.paths?.length === 1 ? `${finished.paths[0]}: ${finished.error}` : finished.error;
-      else if (this.note && this.note === this.heardNote) this.note = this.heardNote = null;
-      this.refresh(cx);
-    }
+    const h = hear(this.ledger, starting, finished, this.root, this.on, Date.now());
+    if (!h) return;
+    this.ledger = h.ledger; this.show();
+    // A write that failed in the viewer shows here too (Phil may have moved on to another file);
+    // the next one that works clears it.
+    if (h.note) this.note = this.heardNote = h.note;
+    else if (h.note === null && this.note && this.note === this.heardNote) this.note = this.heardNote = null;
+    if (h.refresh) this.refresh(cx);
     cx.notify();
   }
 
