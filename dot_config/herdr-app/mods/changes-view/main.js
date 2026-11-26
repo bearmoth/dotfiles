@@ -4,6 +4,7 @@ import { openInViewer } from "./open.js";
 import { focusStops, nextStop, mergeMessage } from "./commitbox.js";
 import { ticked } from "./optimistic.js";
 import { makeTracer } from "./stagelog.js";
+import { signal, decode, sameRepo } from "./signals.js";
 import { stageState, combine, wantStage, stageArgs, stagedCount, hasMarkers, writePaths } from "./staging.js";
 // Stock Changes, but picking a file opens its diff in the tab's viewer pane (mods/viewer)
 // instead of inside this panel. Nothing opens until you pick a file. The files show as a tree
@@ -78,7 +79,7 @@ function tree(files) {
 const byName = (a, b) => a[0].localeCompare(b[0]);
 export default class Changes extends View {
   init(_props, cx) {
-    this.files = []; this.tree = tree([]); this.collapsed = new Set(); this.order = []; this.message = ""; this.drafts = new Map(); this.handle = cx.focus_handle(); this.allHandle = cx.focus_handle(); this.commitHandle = cx.focus_handle(); this.prefilled = new Map(); this.pending = 0; this.seenGit = shared("git.changed") ?? 0; this.seenStage = shared("git.stage") ?? ""; this.scroll = ScrollHandle.new(); this.cursor = null;
+    this.files = []; this.tree = tree([]); this.collapsed = new Set(); this.order = []; this.message = ""; this.drafts = new Map(); this.handle = cx.focus_handle(); this.allHandle = cx.focus_handle(); this.commitHandle = cx.focus_handle(); this.prefilled = new Map(); this.pending = 0; this.seenGit = shared("git.changed") ?? null; this.seenStage = shared("git.stage") ?? null; this.scroll = ScrollHandle.new(); this.cursor = null;
     // Keyboard: pane.go (cmd-h/j/k/l) or cmd-g (via tabbar, a shared timestamp) gives this view
     // the keyboard. keys.json "mod:changes-view" routes cmd-h/j/k/l here so leaving repaints at once.
     this.asked = shared("changes-view.focus") ?? 0;
@@ -211,9 +212,9 @@ export default class Changes extends View {
     });
   }
 
-  // Tell the viewer (and any other copy) that git's index changed: it reloads the diff it shows.
+  // Tell the viewer (and any other copy) that git's index changed in this repo: it reloads the diff it shows.
   trace = makeTracer({ exec, readTextFile, writeTextFile }, "/tmp/herdr-stage-sidebar.log");
-  announce() { const n = Date.now(); this.seenGit = n; setShared("git.changed", n); }
+  announce(root, on, body = {}) { const raw = signal({ ...body, root, on }); this.seenGit = raw; setShared("git.changed", raw); }
 
   // Take the keyboard from a timer callback: focus() is refused while rendering.
   later(cx) { cx.timer.after(0, cx => { this.take(); cx.notify(); }); }
@@ -354,8 +355,15 @@ export default class Changes extends View {
         const r = await exec("git", args, { cwd: root, on }); code = r.code;
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
       } catch (e) { err = String(e); if (this.current(context)) this.note = `${stage ? "Stage" : "Unstage"} failed: ${String(e).replace(/^Error: /, "")}`; }
-      finally { this.trace({ who: "sidebar", action: stage ? "stage" : "unstage", paths: paths.slice(0, 40), npaths: paths.length, args: args.slice(0, 6), before: seen, code, err, ms: Date.now() - t0 }, root, on); done(); this.pending--; this.announce(); if (this.loading) this.again = true; else this.refresh(cx); cx.notify(); }
+      finally { this.trace({ who: "sidebar", action: stage ? "stage" : "unstage", paths: paths.slice(0, 40), npaths: paths.length, args: args.slice(0, 6), before: seen, code, err, ms: Date.now() - t0 }, root, on); done(); this.pending--; this.announce(root, on, { paths: paths.slice(0, 40) }); if (this.loading) this.again = true; else this.refresh(cx); cx.notify(); }
     });
+  }
+
+  // The viewer is about to write (starting: tick its file now) or has written (finished: refresh).
+  heard(starting, finished, cx) {
+    if (sameRepo(starting, this.root, this.on) && Array.isArray(starting.paths)) { this.files = ticked(this.files, starting.paths, Boolean(starting.stage)); this.tree = tree(this.files.filter(f => f.stage !== "conflict")); }
+    if (sameRepo(finished, this.root, this.on)) { if (this.loading) this.again = true; else this.refresh(cx); }
+    cx.notify();
   }
 
   // Conflicted files under a folder ("" = the whole repo).
@@ -400,7 +408,7 @@ export default class Changes extends View {
         if (this.current(context)) { this.message = ""; this.input.set_value(""); }
         this.drafts.delete(context.key);
       } catch (e) { if (this.current(context)) this.note = `Commit failed: ${e}`; }
-      finally { this.busy = false; if (this.commitHandle.is_focused()) this.take(); this.announce(); this.refresh(cx); cx.notify(); }
+      finally { this.busy = false; if (this.commitHandle.is_focused()) this.take(); this.announce(root, on); this.refresh(cx); cx.notify(); }
     });
     cx.notify();
   }
@@ -411,16 +419,13 @@ export default class Changes extends View {
     if (k !== null && k !== this.context?.key) this.refresh(cx);
     // cmd-g (tabbar) asks for the keyboard through a shared timestamp: this view may have been hidden.
     // The viewer staged something: refresh now, not when the folder watch or the timer gets round to it.
-    const git = shared("git.changed") ?? 0;
-    const early = shared("git.stage") ?? "";
-    if (early !== this.seenStage) {
-      this.seenStage = early;
-      try {
-        const p = JSON.parse(early);
-        if (p.root === this.root) cx.timer.after(0, cx => { this.files = ticked(this.files, p.paths, p.stage); this.tree = tree(this.files.filter(f => f.stage !== "conflict")); cx.notify(); });
-      } catch {}
+    // Both signals carry their repo: a write in another repo leaves this view alone.
+    const early = shared("git.stage") ?? null, git = shared("git.changed") ?? null;
+    if (early !== this.seenStage || git !== this.seenGit) {
+      const starting = early !== this.seenStage ? decode(early) : null, finished = git !== this.seenGit ? decode(git) : null;
+      this.seenStage = early; this.seenGit = git;
+      cx.timer.after(0, cx => this.heard(starting, finished, cx));
     }
-    if (git !== this.seenGit) { this.seenGit = git; cx.timer.after(0, cx => { if (this.loading) this.again = true; else this.refresh(cx); }); }
     const asked = shared("changes-view.focus") ?? 0;
     if (asked !== this.asked) { this.asked = asked; this.later(cx); }
     const focusedNow = this.handle.is_focused();

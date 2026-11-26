@@ -6,6 +6,7 @@ import { v_flex, h_flex, Editor, EditorState, Scrollbar, v_virtual_list, Virtual
 import { props, shared, setShared, exec, readTextFile, writeTextFile, watchFolder, theme, settings, nextCommand, checking } from "herdr";
 import { SECTION, countLines, diffRows, sectionAt, conflictLines, capLines, resolveBlock, splitPatch, hunkPatch, splitRows, canSplit } from "./diff.js";
 import { makeTracer } from "./stagelog.js";
+import { signal, decode, sameRepo } from "./signals.js";
 import { stageState, wantStage, stageArgs, isConflict, hasMarkers } from "./staging.js";
 
 // A theme colour at a given alpha ("30" hex): works for #rrggbb and #rrggbbaa alike.
@@ -43,7 +44,7 @@ export default class Viewer extends View {
     // Keyboard: focusable (mod.json), so cmd-h/l (pane.go) sends "focus". A file hands it to the
     // editor (a text cursor, arrow keys); a diff keeps it here and moves a line cursor (j/k, arrows).
     // Enter in Files/Changes opens with focus: true, and the content takes the keyboard once loaded.
-    this.handle = cx.focus_handle(); this.dscroll = VirtualListScrollHandle.new(); this.seenGit = shared("git.changed") ?? 0; this.dline = 0; this.wantFocus = false;
+    this.handle = cx.focus_handle(); this.dscroll = VirtualListScrollHandle.new(); this.seenGit = shared("git.changed") ?? null; this.dline = 0; this.wantFocus = false;
     if (!checking()) cx.spawn(async cx => {
       for (;;) { if (await nextCommand() === "focus") this.takeKeys(); cx.notify(); }
     });
@@ -74,19 +75,22 @@ export default class Viewer extends View {
   // pinned header matches what's on screen (one deferred frame, not polling).
   repaintAfterScroll(cx) { cx.timer.after(0, cx => cx.notify()); }
 
-  // Tell the other mods (the Changes sidebar) that git's index changed, so they refresh now
-  // instead of waiting for the folder watch or a timer. We have just reloaded ourselves.
+  // Tell the other mods (the Changes sidebar) that git's index changed in this repo, so they refresh
+  // now instead of waiting for the folder watch or a timer. We have just reloaded ourselves.
   trace = makeTracer({ exec, readTextFile, writeTextFile }, "/tmp/herdr-stage-viewer.log");
-  announce() { const n = Date.now(); this.seenGit = n; setShared("git.changed", n); }
+  announce(it, body = {}) { const raw = signal({ ...body, root: it.root, on: it.on }); this.seenGit = raw; setShared("git.changed", raw); }
 
   item() { return (shared("viewer.items") ?? {})[this.vid] ?? null; }
 
   // Called from render: (re)load when the item this pane should show changed.
   sync(cx) {
     const it = this.item(), id = it ? `${it.kind}|${it.on ?? ""}|${it.abs}|${it.n ?? 0}` : null;
-    // Another mod staged or committed: reload what is shown (unchanged content is left alone).
-    const g = shared("git.changed") ?? 0;
-    if (g !== this.seenGit) { this.seenGit = g; if (it && id === this.id && it.kind === "diff") cx.timer.after(0, cx => { if (this.id === id) this.load(it, id, cx); }); }
+    // Another mod staged or committed in this repo: reload what is shown (unchanged content is left alone).
+    const g = shared("git.changed") ?? null;
+    if (g !== this.seenGit) {
+      this.seenGit = g;
+      if (it && id === this.id && it.kind === "diff" && sameRepo(decode(g), it.root, it.on)) cx.timer.after(0, cx => { if (this.id === id) this.load(it, id, cx); });
+    }
     if (id === this.id) return;
     this.id = id; this.code?.release(); this.code = null; this.text = null; this.lines = null; this.setLines([]); this.msg = null; this.dline = 0; this.stage = null; this.stageError = null; this.raw = null;
     if (!it) return;
@@ -177,14 +181,14 @@ export default class Viewer extends View {
     const id = this.id, stage = wantStage(this.stage), args = stageArgs([it.rel], stage, this.hasHead), resolving = this.stage === "conflict";
     this.staging = true; this.stageError = null;
     const t0 = Date.now(), before = this.stage; let code = null, err = null;
-    if (!resolving) setShared("git.stage", JSON.stringify({ root: it.root, paths: [it.rel], stage, n: Date.now() })); // the tree ticks now, not when git finishes
+    if (!resolving) setShared("git.stage", signal({ root: it.root, on: it.on, paths: [it.rel], stage })); // the tree ticks now, not when git finishes
     cx.spawn(async cx => {
       try {
         if (resolving && hasMarkers(await readTextFile(it.abs, { on: it.on }).catch(() => "") ?? "")) throw new Error("still has conflict markers");
         const r = await exec("git", args, { cwd: it.root, on: it.on }); code = r.code;
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
       } catch (e) { err = String(e); if (this.id === id) this.stageError = `${stage ? "Stage" : "Unstage"} failed: ${String(e).replace(/^Error: /, "")}`; }
-      finally { this.trace({ who: "viewer", action: stage ? "stage" : "unstage", paths: [it.rel], args, before, code, err, ms: Date.now() - t0 }, it.root, it.on); this.staging = false; if (this.id === id) { this.load(it, id, cx); this.announce(); } cx.notify(); }
+      finally { this.trace({ who: "viewer", action: stage ? "stage" : "unstage", paths: [it.rel], args, before, code, err, ms: Date.now() - t0 }, it.root, it.on); this.staging = false; if (this.id === id) { this.load(it, id, cx); this.announce(it); } cx.notify(); }
     });
   }
 
@@ -222,7 +226,7 @@ export default class Viewer extends View {
         const r = await exec("sh", ["-c", `printf %s "$1" | git apply ${flags.join(" ")} -`, "sh", patch], { cwd: it.root, on: it.on }); code = r.code;
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim().split("\n").pop());
       } catch (e) { err = String(e); if (this.id === id) { this.stageError = `${action[0].toUpperCase() + action.slice(1)} failed: ${String(e).replace(/^Error: /, "")} · reloaded`; this.load(it, id, cx); } }
-      finally { this.trace({ who: "viewer", action: `hunk-${action}`, paths: [it.rel], hunk: row.hunk, code, err, ms: Date.now() - t0 }, it.root, it.on); this.staging = false; if (this.id === id) { this.load(it, id, cx); this.announce(); } cx.notify(); }
+      finally { this.trace({ who: "viewer", action: `hunk-${action}`, paths: [it.rel], hunk: row.hunk, code, err, ms: Date.now() - t0 }, it.root, it.on); this.staging = false; if (this.id === id) { this.load(it, id, cx); this.announce(it); } cx.notify(); }
     });
   }
 
@@ -236,7 +240,7 @@ export default class Viewer extends View {
         const r = await exec("git", ["checkout", `--${side}`, "--", `:(literal)${it.rel}`], { cwd: it.root, on: it.on });
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
       } catch (e) { if (this.id === id) this.stageError = `Take ${side} failed: ${String(e).replace(/^Error: /, "")}`; }
-      finally { if (this.id === id) { this.load(it, id, cx); this.announce(); } cx.notify(); }
+      finally { if (this.id === id) { this.load(it, id, cx); this.announce(it); } cx.notify(); }
     });
   }
 
