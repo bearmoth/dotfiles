@@ -1,7 +1,7 @@
 // node --test mods/changes-view  (pure helpers only; the mod itself runs inside herdr-app)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { focusStops, nextStop, commitsOnSubmit, mergeMessage } from "./commitbox.js";
+import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox } from "./commitbox.js";
 
 test("focusStops: Stage all, tree, message, Commit, top to bottom", () => {
   assert.deepEqual(focusStops({ hasStageAll: true }), ["all", "tree", "message", "commit"]);
@@ -57,4 +57,50 @@ test("mergeMessage: nothing left means an empty message", () => {
 
 test("mergeMessage: a # inside a line is kept; CRLF is fine", () => {
   assert.equal(mergeMessage("Merge #12 into main\r\n# Conflicts:\r\n"), "Merge #12 into main");
+});
+
+// mergeBox: what a refresh does to the message box. fromGit is git's message for a merge not
+// offered yet ({ text }), offered is the text this folder's box was last filled with.
+const MSG = "Merge branch 'feature'";
+
+test("mergeBox: a new merge fills an empty box and remembers what it put there", () => {
+  assert.deepEqual(mergeBox({ merging: true, fromGit: { text: MSG }, offered: undefined, message: "" }), { offered: MSG, message: MSG });
+  assert.deepEqual(mergeBox({ merging: true, fromGit: { text: MSG }, offered: undefined, message: "  \n" }), { offered: MSG, message: MSG });
+});
+
+test("mergeBox: a draft is never overwritten, and isn't remembered as the merge's text", () => {
+  assert.deepEqual(mergeBox({ merging: true, fromGit: { text: MSG }, offered: undefined, message: "my draft" }), { offered: undefined, message: null });
+});
+
+test("mergeBox: an empty MERGE_MSG offers nothing", () => {
+  assert.deepEqual(mergeBox({ merging: true, fromGit: { text: "" }, offered: undefined, message: "" }), { offered: undefined, message: null });
+});
+
+test("mergeBox: the same merge, already offered, leaves the box alone (edited or not)", () => {
+  assert.deepEqual(mergeBox({ merging: true, fromGit: null, offered: MSG, message: MSG }), { offered: MSG, message: null });
+  assert.deepEqual(mergeBox({ merging: true, fromGit: null, offered: MSG, message: MSG + " (fixed)" }), { offered: MSG, message: null });
+  assert.deepEqual(mergeBox({ merging: true, fromGit: null, offered: MSG, message: "" }), { offered: MSG, message: null });
+});
+
+test("mergeBox: the merge ended (aborted, or committed in a terminal) with the box untouched: clear it", () => {
+  assert.deepEqual(mergeBox({ merging: false, fromGit: null, offered: MSG, message: MSG }), { offered: undefined, message: "" });
+  // Only surrounding whitespace differs: still untouched.
+  assert.deepEqual(mergeBox({ merging: false, fromGit: null, offered: MSG, message: MSG + "\n" }), { offered: undefined, message: "" });
+});
+
+test("mergeBox: the merge ended but Phil edited the text: it's his now, keep it", () => {
+  assert.deepEqual(mergeBox({ merging: false, fromGit: null, offered: MSG, message: MSG + "\n\nbody" }), { offered: undefined, message: null });
+  assert.deepEqual(mergeBox({ merging: false, fromGit: null, offered: MSG, message: "" }), { offered: undefined, message: null });
+});
+
+test("mergeBox: no merge and nothing offered: nothing to do", () => {
+  assert.deepEqual(mergeBox({ merging: false, fromGit: null, offered: undefined, message: "draft" }), { offered: undefined, message: null });
+  assert.deepEqual(mergeBox({ merging: false, fromGit: null, offered: undefined, message: "" }), { offered: undefined, message: null });
+});
+
+test("mergeBox: a new merge replaces an earlier merge's untouched text, but not an edited one", () => {
+  const next = "Merge branch 'other'";
+  assert.deepEqual(mergeBox({ merging: true, fromGit: { text: next }, offered: MSG, message: MSG }), { offered: next, message: next });
+  assert.deepEqual(mergeBox({ merging: true, fromGit: { text: "" }, offered: MSG, message: MSG }), { offered: undefined, message: "" });
+  assert.deepEqual(mergeBox({ merging: true, fromGit: { text: next }, offered: MSG, message: MSG + "!" }), { offered: undefined, message: null });
 });

@@ -27,3 +27,18 @@ export function mergeMessage(raw) {
   if (!raw) return "";
   return raw.replace(/\r\n/g, "\n").split("\n").filter((l) => !l.startsWith("#")).join("\n").trim();
 }
+
+// What a refresh does to the message box around a merge. `fromGit` is git's message for a merge
+// not offered yet ({ text }, else null); `offered` is the text this folder's box was last filled
+// with. Returns the new `offered` and the box's new value (null: leave it alone).
+// - A new merge fills an empty box, never a draft.
+// - When the merge ends (aborted, or committed in a terminal) and the box still holds exactly the
+//   offered text, it's cleared, so the next ordinary commit doesn't go out as "Merge branch …".
+//   Text Phil has edited is his and stays.
+export function mergeBox({ merging, fromGit, offered, message }) {
+  const untouched = offered !== undefined && message.trim() === offered.trim();
+  const free = !message.trim() || untouched;
+  if (merging && !fromGit) return { offered, message: null };
+  if (merging && free && fromGit.text) return { offered: fromGit.text, message: fromGit.text };
+  return { offered: undefined, message: untouched ? "" : null };
+}

@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, ScrollHandle } from "gpui-base";
 import { openInViewer } from "./open.js";
-import { focusStops, nextStop, commitsOnSubmit, mergeMessage } from "./commitbox.js";
+import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox } from "./commitbox.js";
 import { ticked } from "./optimistic.js";
 import { makeTracer } from "./stagelog.js";
 import { stageState, combine, wantStage, stageArgs, stagedCount, hasMarkers, writePaths } from "./staging.js";
@@ -78,7 +78,7 @@ function tree(files) {
 const byName = (a, b) => a[0].localeCompare(b[0]);
 export default class Changes extends View {
   init(_props, cx) {
-    this.files = []; this.tree = tree([]); this.collapsed = new Set(); this.order = []; this.message = ""; this.drafts = new Map(); this.handle = cx.focus_handle(); this.allHandle = cx.focus_handle(); this.commitHandle = cx.focus_handle(); this.prefilled = new Map(); this.pending = 0; this.seenGit = shared("git.changed") ?? 0; this.seenStage = shared("git.stage") ?? ""; this.scroll = ScrollHandle.new(); this.cursor = null;
+    this.files = []; this.tree = tree([]); this.collapsed = new Set(); this.order = []; this.message = ""; this.drafts = new Map(); this.handle = cx.focus_handle(); this.allHandle = cx.focus_handle(); this.commitHandle = cx.focus_handle(); this.prefilled = new Map(); this.offered = new Map(); this.pending = 0; this.seenGit = shared("git.changed") ?? 0; this.seenStage = shared("git.stage") ?? ""; this.scroll = ScrollHandle.new(); this.cursor = null;
     // Keyboard: pane.go (cmd-h/j/k/l) or cmd-g (via tabbar, a shared timestamp) gives this view
     // the keyboard. keys.json "mod:changes-view" routes cmd-h/j/k/l here so leaving repaints at once.
     this.asked = shared("changes-view.focus") ?? 0;
@@ -195,10 +195,11 @@ export default class Changes extends View {
         }
         if (!this.current(context)) return;
         if (!merging) this.prefilled.delete(context.key);
-        else if (fromGit) {
-          this.prefilled.set(context.key, fromGit.id);
-          if (fromGit.text && !this.message.trim()) { this.message = fromGit.text; this.input.set_value(fromGit.text); }
-        }
+        else if (fromGit) this.prefilled.set(context.key, fromGit.id);
+        // Fill the box for a new merge; clear it again, unless edited, once the merge is over.
+        const box = mergeBox({ merging, fromGit, offered: this.offered.get(context.key), message: this.message });
+        if (box.offered === undefined) this.offered.delete(context.key); else this.offered.set(context.key, box.offered);
+        if (box.message !== null) { this.message = box.message; this.input.set_value(box.message); }
         // A conflicted file that left git status entirely was resolved (here, in the viewer, or in a
         // terminal) to exactly the last commit's content: say so rather than let it vanish.
         const gone = this.files.filter(f => f.stage === "conflict" && !files.some(n => n.path === f.path)).map(f => f.path);
