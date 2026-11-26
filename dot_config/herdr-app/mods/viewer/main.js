@@ -7,6 +7,7 @@ import { props, shared, setShared, exec, readTextFile, writeTextFile, watchFolde
 import { SECTION, countLines, diffRows, sectionAt, conflictLines, capLines, resolveBlock, splitPatch, hunkPatch, splitRows, canSplit } from "./diff.js";
 import { makeTracer } from "./stagelog.js";
 import { signal, decode, sameRepo } from "./signals.js";
+import { extraWatch, watcher } from "./watch.js";
 import { stageState, wantStage, stageArgs, isConflict, hasMarkers } from "./staging.js";
 
 // A theme colour at a given alpha ("30" hex): works for #rrggbb and #rrggbbaa alike.
@@ -92,7 +93,7 @@ export default class Viewer extends View {
       if (it && id === this.id && it.kind === "diff" && sameRepo(decode(g), it.root, it.on)) cx.timer.after(0, cx => { if (this.id === id) this.load(it, id, cx); });
     }
     if (id === this.id) return;
-    this.id = id; this.code?.release(); this.code = null; this.text = null; this.lines = null; this.setLines([]); this.msg = null; this.dline = 0; this.stage = null; this.stageError = null; this.raw = null;
+    this.id = id; this.unwatch(); this.code?.release(); this.code = null; this.text = null; this.lines = null; this.setLines([]); this.msg = null; this.dline = 0; this.stage = null; this.stageError = null; this.raw = null;
     if (!it) return;
     // Only a fresh open: the item is saved, and a restart must not take the keyboard.
     if (it.focus && Date.now() - (it.n ?? 0) < 3000) this.wantFocus = true;
@@ -101,14 +102,25 @@ export default class Viewer extends View {
   }
 
   // Reload when anything under the item's folder changes (local folders only; others refresh
-  // when reopened). Unchanged content is left alone, so the scroll position survives.
+  // when reopened), or its git dir when that is elsewhere (a linked worktree: watch.js).
+  // Unchanged content is left alone, so the scroll position survives.
   watch(it, id, cx) {
     if (it.on) return;
-    cx.spawn(async cx => {
-      try { while (this.id === id) { await watchFolder(it.root); if (this.id === id) this.load(it, id, cx); } }
-      catch { /* watch reclaimed or folder gone: content stays as last loaded */ }
+    const start = (path) => {
+      const w = watcher(watchFolder, path);
+      this.watches.push(w);
+      // Watch reclaimed or folder gone: content stays as last loaded.
+      cx.spawn(async cx => { try { await w.run(() => { if (this.id === id) this.load(it, id, cx); }); } catch {} });
+    };
+    start(it.root);
+    cx.spawn(async () => {
+      const r = await exec("git", ["rev-parse", "--absolute-git-dir"], { cwd: it.root }).catch(() => null);
+      const extra = r?.code === 0 ? extraWatch(it.root, r.stdout.trim()) : null;
+      if (extra && this.id === id) start(extra);
     });
   }
+  // Stop watching the last item's folders (a new item, or none).
+  unwatch() { for (const w of this.watches ?? []) w.stop(); this.watches = []; }
 
   load(it, id, cx) {
     cx.spawn(async cx => {

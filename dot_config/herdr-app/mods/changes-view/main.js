@@ -5,6 +5,7 @@ import { focusStops, nextStop, mergeMessage } from "./commitbox.js";
 import { ledger, issue, settle, bump, land, shown } from "./optimistic.js";
 import { makeTracer } from "./stagelog.js";
 import { signal, decode, sameRepo } from "./signals.js";
+import { extraWatch, watcher } from "./watch.js";
 import { stageState, combine, wantStage, stageArgs, stagedCount, hasMarkers, writePaths } from "./staging.js";
 // Stock Changes, but picking a file opens its diff in the tab's viewer pane (mods/viewer)
 // instead of inside this panel. Nothing opens until you pick a file. The files show as a tree
@@ -113,20 +114,23 @@ export default class Changes extends View {
     cx.timer.every(10000, (cx) => this.refresh(cx));
   }
 
-  watch(root, cx) {
+  // The repo folder, plus its git dir when that is elsewhere (a linked worktree: watch.js).
+  watch(root, gitDir, cx) {
     if (this.on || this.watched === root) return;
-    this.watched = root;
-    cx.spawn(async (cx) => {
-      try {
-        while (this.watched === root) {
-          await watchFolder(root);
-          resolveRoot(location(), cx, true);
-          // Our own stage is already followed by a refresh of its own; one more here would double the wait.
-          if (this.watched === root && !this.pending) this.refresh(cx);
-        }
-      } catch { this.watched = null; }
+    this.unwatch(); this.watched = root;
+    const changed = (cx) => {
+      resolveRoot(location(), cx, true);
+      // Our own stage is already followed by a refresh of its own; one more here would double the wait.
+      if (this.watched === root && !this.pending) this.refresh(cx);
+    };
+    this.watches = [root, extraWatch(root, gitDir)].filter(Boolean).map((path) => {
+      const w = watcher(watchFolder, path);
+      // A failed watch is started again by the next refresh (the 10 s timer at the latest).
+      cx.spawn(async (cx) => { try { await w.run(() => changed(cx)); } catch { if (this.watched === root) this.watched = null; } });
+      return w;
     });
   }
+  unwatch() { for (const w of this.watches ?? []) w.stop(); this.watches = []; this.watched = null; }
 
   // One visit to a folder: results from an earlier visit to the same folder are stale too.
   current(context) {
@@ -142,7 +146,7 @@ export default class Changes extends View {
       // Each folder keeps its own unsent commit message, so switching tabs doesn't lose it.
       if (this.context) this.drafts.set(this.context.key, this.message);
       this.context = { key: next }; this.root = null; this.gitFiles = []; this.ledger = ledger(); this.again = false; this.files = []; this.tree = tree([]); this.collapsed = new Set(); this.open = null;
-      this.message = this.drafts.get(next) ?? ""; this.input.set_value(this.message); this.merging = false; this.error = null; this.note = null; this.info = null; this.watched = null; this.limited = false;
+      this.message = this.drafts.get(next) ?? ""; this.input.set_value(this.message); this.merging = false; this.error = null; this.note = null; this.info = null; this.unwatch(); this.limited = false;
       this.loading = false;
     }
     // A load left behind in another folder (a slow git, a read that never ends) must not hold this one.
@@ -155,10 +159,10 @@ export default class Changes extends View {
     this.loading = true;
     cx.spawn(async (cx) => {
       try {
-        const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on });
+        const top = await exec("git", ["rev-parse", "--show-toplevel", "--absolute-git-dir"], { cwd, on });
         if (!this.current(context)) return;
         if (top.code !== 0) { this.root = null; this.gitFiles = []; this.show(); this.open = null; this.error = "Not a git repository"; return; }
-        const root = top.stdout.trim(), git = (args) => exec("git", [...READ, ...args], { cwd: root, on });
+        const [root, gitDir] = top.stdout.trim().split("\n"), git = (args) => exec("git", [...READ, ...args], { cwd: root, on });
         // Independent reads run together: the repo-wide ones (status, diff) dominate a big repo.
         const [status, head, headDiff] = await Promise.all([
           git(["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]),
@@ -214,7 +218,7 @@ export default class Changes extends View {
         const gone = this.files.filter(f => f.stage === "conflict" && !files.some(n => n.path === f.path)).map(f => f.path);
         if (gone.length) this.info = `${gone.join(", ")}: resolved · same as the last commit, so nothing to stage`;
         this.root = root; this.on = on; this.hasHead = head.code === 0; this.merging = merging; this.gitFiles = files; this.show(); this.limited = entries.length > 1000; this.error = null;
-        this.watch(root, cx);
+        this.watch(root, gitDir, cx);
         if (this.open && !this.files.some((f) => f.path === this.open)) this.open = null;
       } catch (e) { if (this.current(context)) this.error = String(e); }
       finally { if (this.context === context) { this.loading = false; if (this.again) { this.again = false; this.refresh(cx); } } cx.notify(); }
