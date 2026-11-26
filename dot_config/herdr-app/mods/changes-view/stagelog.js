@@ -180,23 +180,25 @@ function same(a, b) {
 //   missed:  a clicked file that didn't end up staged (or unstaged) as the click meant;
 //   flicker: a box that changed more than once (ticked, unticked, ticked);
 //   end:     a box still disagreeing with git once the reload that should confirm it landed.
-// A write that failed, or that a newer click took over, raises no flicker or end.
+// A write that failed, or that a newer click took over, raises no flicker or end; nor missed or
+// strays for the files the newer click took over (its write may land during this one's reads).
 export function mismatch(r) {
   const out = {}, add = (k, s) => { const l = (out[k] ??= []); if (l.length < 10) l.push(s); };
   const g0 = r.before?.files, g1 = r.after?.files, sc = r.sc ?? scope(r.paths), screen = r.screen;
   const keys = (...ms) => [...new Set(ms.flatMap((m) => (m ? Object.keys(m) : [])))].sort();
   const by = (p) => { const o = (r.overlap ?? []).find((w) => covers(w.paths, p)); return o ? ` (op ${o.op})` : ""; };
+  const taken = (p) => covers(r.takenBy ?? [], p); // a newer click's write decides these files, not this one
   if (g0) for (const p of keys(screen?.files, g0)) {
     if (screen?.files[p] === undefined && !inScope(sc, r.paths, p)) continue; // not on the screen
     const s = screenSide(screen, p), g = gitSide(g0, sc, p);
     if (!same(s, g)) add("stale", `${p}: screen ${name(s)}, git ${name(g)}`);
   }
-  if (g0 && g1) for (const p of keys(g0, g1)) if (!covers(r.paths, p)) { const a = gitSide(g0, sc, p), b = gitSide(g1, sc, p); if (!same(a, b)) add("strays", `${p}: ${name(a)} > ${name(b)}${by(p)}`); }
+  if (g0 && g1) for (const p of keys(g0, g1)) if (!covers(r.paths, p) && !taken(p)) { const a = gitSide(g0, sc, p), b = gitSide(g1, sc, p); if (!same(a, b)) add("strays", `${p}: ${name(a)} > ${name(b)}${by(p)}`); }
   if (g1 && r.ok && (r.action === "stage" || r.action === "unstage")) {
     // The files the screen listed under the click count too: from the index alone, one that never
     // got staged is simply not there (Stage all).
     const listed = Object.fromEntries(Object.keys(screen?.files ?? {}).filter((p) => covers(r.paths, p) && screenSide(screen, p)?.box !== "conflict").map((p) => [p, 1]));
-    for (const p of keys(g0, g1, listed)) if (covers(r.paths, p)) {
+    for (const p of keys(g0, g1, listed)) if (covers(r.paths, p) && !taken(p)) {
       const b = gitSide(g1, sc, p), want = r.stage ? "staged" : "unstaged";
       if (!b || b.box === "conflict") continue;
       if (b.box ? b.box !== "clean" && b.box !== want : r.stage ? !b.staged && listed[p] : b.staged) add("missed", `${p}: git ${name(b)}, wanted ${want}${by(p)}`);
@@ -288,7 +290,7 @@ export function makeTracer({ exec, readTextFile, writeTextFile, now = Date.now }
     const t0 = now(), paths = entry.paths ?? [];
     for (const r of [...open]) if (t0 - r.t0 > FOLLOW_MS || open.length >= 20) finish(r, t0);
     // A newer click on the same files takes them over: the older one's later boxes are this one's.
-    for (const r of [...open]) if (r.track.some((p) => covers(paths, p))) { r.superseded = entry.op ?? true; finish(r, t0); }
+    for (const r of [...open]) if (r.track.some((p) => covers(paths, p))) { r.superseded = entry.op ?? true; r.takenBy = paths; finish(r, t0); }
     const shown = files ? screenOf(files, paths, { dirs, limited }) : screen ?? { files: {} };
     const sc = scope(paths, files ? files.map((f) => f.path) : Object.keys(shown.files));
     const covered = Object.keys(shown.files).filter((p) => covers(paths, p));

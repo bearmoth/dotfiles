@@ -274,6 +274,21 @@ test("tracer: a quick re-click on the same file supersedes the first, and neithe
   assert.equal(s2.superseded, undefined); assert.equal(s2.ms.confirm, 900); assert.equal(s2.mismatch, null);
 });
 
+test("tracer: a re-click whose write lands during the first one's after-read raises no missed or stray for that file", async () => {
+  const r = rig({ "a.js": " M", "b.js": "M " });
+  const files = [{ path: "a.js", xy: " M" }, { path: "b.js", xy: "M " }];
+  const w1 = r.t.begin({ who: "sidebar", action: "stage", op: "s1", paths: ["a.js"], stage: true }, { cwd: "/r", files });
+  await w1.before(); r.g.files["a.js"] = "M ";
+  let release; const slow = new Promise((ok) => (release = ok)); r.g.holds.push(slow, slow);
+  const after1 = w1.end({ code: 0, err: null });
+  const w2 = r.t.begin({ who: "sidebar", action: "unstage", op: "s2", paths: ["a.js"], stage: false }, { cwd: "/r", files: [{ path: "a.js", xy: "M " }, files[1]] });
+  await w2.before(); r.g.files["a.js"] = " M"; r.g.files["b.js"] = " M"; await w2.end({ code: 0, err: null });
+  release(); await after1; await tick();
+  const s1 = r.lines().find((l) => l.op === "s1" && !l.kind);
+  assert.deepEqual(s1.overlap, ["s2"]);
+  assert.deepEqual(s1.mismatch, { strays: ["b.js: staged* > unstaged*"] }); // a.js is s2's now; b.js is a real stray
+});
+
 const heardOp = (id, stage = true) => ({ id, paths: ["a.js"], stage, from: "viewer", t: 0, done: null });
 
 test("tracer: the sidebar hearing a viewer stage logs its box flipping (tick, untick, tick) until git confirms", async () => {
