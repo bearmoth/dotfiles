@@ -137,7 +137,7 @@ export default class Viewer extends View {
   // A load that a later-started one has already overtaken is dropped (pane.js), so a read from
   // before a write can't land last and leave the header checkbox stale.
   load(it, id, cx) {
-    const n = this.loads.start();
+    const n = this.loads.start(), from = Date.now(); // from: when this load began (stage log)
     cx.spawn(async cx => {
       try {
         if (it.kind === "file") {
@@ -154,6 +154,7 @@ export default class Viewer extends View {
           const { lines, stage, hasHead, raw, patches } = await this.diffLines(it);
           if (this.id !== id || !this.loads.use(n)) return;
           this.patches = patches ?? {}; this.stage = stage; this.hasHead = hasHead; this.raw = raw ?? null; this.ready = this.raw !== null && !hasMarkers(this.raw);
+          this.trace.saw([{ path: it.rel, stage }], { only: true, startedAt: from }); // stage log: the box as drawn
           if (this.lines && lines.join("\n") === this.lines.join("\n")) return;
           this.lines = lines; this.setLines(lines.map(l => l.length > 4000 ? l.slice(0, 4000) + "… (line truncated)" : l));
         }
@@ -208,15 +209,17 @@ export default class Viewer extends View {
     const id = this.id, stage = wantStage(this.stage), args = stageArgs([it.rel], stage, this.hasHead), resolving = this.stage === "conflict";
     this.staging = true; this.stageError = null;
     const t0 = Date.now(), before = this.stage, op = `v${this.vid}-${t0}`; let code = null, err = null, failed = null;
+    const log = this.trace.begin({ who: "viewer", action: stage ? "stage" : "unstage", op, paths: [it.rel], stage, args }, { cwd: it.root, on: it.on, screen: { files: { [it.rel]: before }, only: true } });
     // The tree ticks now, not when git finishes; the op id lets it match the "done" signal below.
     if (!resolving) setShared("git.stage", signal(shared("git.stage"), { root: it.root, on: it.on, paths: [it.rel], stage, op, src: this.src }));
     cx.spawn(async cx => {
       try {
         if (resolving && hasMarkers(await readTextFile(it.abs, { on: it.on }).catch(() => "") ?? "")) throw new Error("still has conflict markers");
+        await log.before(); // git's answer for this file just before the write (stage log)
         const r = await exec("git", args, { cwd: it.root, on: it.on }); code = r.code;
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
       } catch (e) { err = String(e); failed = `${stage ? "Stage" : "Unstage"} failed: ${gitError(e)}`; if (this.id === id) this.stageError = failed; }
-      finally { this.trace({ who: "viewer", action: stage ? "stage" : "unstage", paths: [it.rel], args, before, code, err, ms: Date.now() - t0 }, it.root, it.on); this.staging = false;
+      finally { log.end({ code, err }); this.staging = false;
         // Always tell the sidebar, after a failure or a switch to another file too: its tick must
         // not outlive the write, and a failure shows there even when this pane has moved on.
         this.announce(it, { paths: [it.rel], op, ok: err === null, error: failed });
@@ -253,12 +256,14 @@ export default class Viewer extends View {
     const flags = { stage: ["--cached"], unstage: ["--cached", "-R"], discard: ["-R"] }[action], id = this.id;
     this.staging = true; this.stageError = null;
     const t0 = Date.now(); let code = null, err = null, failed = null;
+    const log = this.trace.begin({ who: "viewer", action: `hunk-${action}`, op: `v${this.vid}-${t0}`, paths: [it.rel], hunk: row.hunk }, { cwd: it.root, on: it.on, screen: { files: { [it.rel]: this.stage }, only: true } });
     cx.spawn(async cx => {
       try {
+        await log.before();
         const r = await exec("sh", ["-c", `printf %s "$1" | git apply ${flags.join(" ")} -`, "sh", patch], { cwd: it.root, on: it.on }); code = r.code;
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
       } catch (e) { err = String(e); failed = `${action[0].toUpperCase() + action.slice(1)} failed: ${gitError(e)}`; if (this.id === id) this.stageError = `${failed} · reloaded`; }
-      finally { this.trace({ who: "viewer", action: `hunk-${action}`, paths: [it.rel], hunk: row.hunk, code, err, ms: Date.now() - t0 }, it.root, it.on); this.staging = false;
+      finally { log.end({ code, err }); this.staging = false;
         this.announce(it, { paths: [it.rel], error: failed }); // always: see toggleStage
         if (this.id === id) this.load(it, id, cx); cx.notify(); }
     });

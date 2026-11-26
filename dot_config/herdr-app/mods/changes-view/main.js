@@ -3,7 +3,7 @@ import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, ScrollHandle } from
 import { openInViewer } from "./open.js";
 import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stagedSnapshot, notCommitted, stopOf, failNote } from "./commitbox.js";
 import { ledger, issue, settle, bump, land, shown, hearAll } from "./optimistic.js";
-import { makeTracer } from "./stagelog.js";
+import { makeTracer, screenOf } from "./stagelog.js";
 import { signal, latest, since, gitError } from "./signals.js";
 import { extraWatch, watcher, ignorable } from "./watch.js";
 import { stageState, combine, wantStage, stageArgs, stagedCount, hasMarkers, writePaths } from "./staging.js";
@@ -231,7 +231,10 @@ export default class Changes extends View {
   }
 
   // What the boxes show: git's last answer plus our writes it hasn't confirmed (optimistic.js).
-  show() { this.files = shown(this.gitFiles, this.ledger); this.tree = tree(this.files.filter(f => f.stage !== "conflict")); }
+  show() {
+    this.files = shown(this.gitFiles, this.ledger); this.tree = tree(this.files.filter(f => f.stage !== "conflict"));
+    this.trace.saw(this.files, { pending: this.ledger.ops.map((o) => o.id) }); // stage log: the boxes as drawn
+  }
 
   // Tell the viewer (and any other copy) that git's index changed in this repo: it reloads the diff it shows.
   trace = makeTracer({ exec, readTextFile, writeTextFile }, "/tmp/herdr-stage-sidebar.log");
@@ -380,19 +383,21 @@ export default class Changes extends View {
     const before = this.writes; let done; this.writes = new Promise((r) => (done = r));
     this.note = null; this.info = null;
     const t0 = Date.now(); let code = null, err = null, failed = null;
-    // What the boxes showed when clicked, before this write's own tick.
-    const seen = this.files.filter(f => paths.some(q => q === "." || f.path === q || f.path.startsWith(q + "/"))).slice(0, 10).map(f => `${f.xy} ${f.path}`);
-    // Tick (or untick) the boxes now: a prediction, shown until a refresh after the write confirms it.
     const op = `s${++writeCount}`;
+    // Stage log: what the boxes showed when clicked, before this write's own tick.
+    const log = this.trace.begin({ who: "sidebar", action: stage ? "stage" : "unstage", op, paths, stage, args: args.slice(0, 6) }, { cwd: root, on, screen: screenOf(this.files, paths, { dirs: this.dirStates, limited: this.limited }) });
+    // Tick (or untick) the boxes now: a prediction, shown until a refresh after the write confirms it.
     this.ledger = issue(this.ledger, { id: op, paths, stage, t: t0 }); this.show();
     this.pending++; cx.notify();
     cx.spawn(async (cx) => {
       try {
         await before;
+        await log.before(); // git's answer for these paths just before the write (stage log)
         const r = await exec("git", args, { cwd: root, on }); code = r.code;
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
       } catch (e) { err = String(e); failed = `${stage ? "Stage" : "Unstage"} failed: ${gitError(e)}`; if (this.current(context)) this.note = failed; }
-      finally { this.trace({ who: "sidebar", action: stage ? "stage" : "unstage", paths: paths.slice(0, 40), npaths: paths.length, args: args.slice(0, 6), before: seen, code, err, ms: Date.now() - t0 }, root, on); done(); this.pending--;
+      // The next write waits for the stage log's read of git after this one (else it leaks into it).
+      finally { log.end({ code, err }).then(done); this.pending--;
         // A failed write drops its tick at once; a good one waits for the refresh below to confirm it.
         // (After a folder switch the ledger is a new one, and this only bumps its counter.)
         this.ledger = settle(this.ledger, op, code === 0 && err === null); this.show();
@@ -404,6 +409,8 @@ export default class Changes extends View {
   heard(starts, ends, cx) {
     const h = hearAll(this.ledger, starts, ends, this.root, this.on, Date.now());
     if (!h) return;
+    // Stage log: follow the boxes of a viewer write from before its tick (the viewer's log has git's side).
+    for (const o of h.ledger.ops) if (o.from === "viewer" && !this.ledger.ops.some((p) => p.id === o.id)) this.trace.heard({ who: "sidebar", action: `heard-${o.stage ? "stage" : "unstage"}`, op: o.id, paths: o.paths, stage: o.stage }, { screen: screenOf(this.files, o.paths, { dirs: this.dirStates, limited: this.limited }) });
     this.ledger = h.ledger; this.show();
     // A write that failed in the viewer shows here too (Phil may have moved on to another file);
     // the next one that works clears it.
