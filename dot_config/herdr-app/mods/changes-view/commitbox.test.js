@@ -1,7 +1,7 @@
 // node --test mods/changes-view  (pure helpers only; the mod itself runs inside herdr-app)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit } from "./commitbox.js";
+import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stopOf, failNote } from "./commitbox.js";
 
 test("focusStops: Stage all, tree, message, Commit, top to bottom", () => {
   assert.deepEqual(focusStops({ hasStageAll: true }), ["all", "tree", "message", "commit"]);
@@ -144,4 +144,25 @@ test("queuedCommit: git's answer no longer allows it: refuse out loud", () => {
 test("queuedCommit: Phil moved to another folder meanwhile: drop it, never commit there", () => {
   assert.equal(queuedCommit({ sameVisit: false, loading: false, state: "commit" }), "drop");
   assert.equal(queuedCommit({ sameVisit: false, loading: true, state: "wait" }), "drop");
+});
+
+// stopOf: which Tab stop holds the keyboard, from what has focus.
+test("stopOf: the message box, Stage all, Commit, else the tree", () => {
+  const none = { typing: false, all: false, commit: false, hasStageAll: true };
+  assert.equal(stopOf({ ...none, typing: true }), "message");
+  assert.equal(stopOf({ ...none, all: true }), "all");
+  assert.equal(stopOf({ ...none, commit: true }), "commit");
+  assert.equal(stopOf(none), "tree");
+});
+
+test("stopOf: Stage all hidden while it had focus counts as the tree, so j/k still work", () => {
+  assert.equal(stopOf({ typing: false, all: true, commit: false, hasStageAll: false }), "tree");
+});
+
+// failNote: a failed commit's one-line note.
+test("failNote: no 'Error: ' prefix; a multi-line git error shows its last line", () => {
+  assert.equal(failNote(new Error("nothing to commit")), "Commit failed: nothing to commit");
+  const signing = new Error("error: 1Password: agent returned an error\nerror: gpg failed to sign the data\nfatal: failed to write commit object\n");
+  assert.equal(failNote(signing), "Commit failed: fatal: failed to write commit object");
+  assert.equal(failNote("plain string"), "Commit failed: plain string");
 });

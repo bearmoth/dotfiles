@@ -58,3 +58,16 @@ export function queuedCommit({ sameVisit, loading, state }) {
   if (loading) return "wait";
   return state === "commit" ? "commit" : "refused";
 }
+
+// Which Tab stop holds the keyboard. Stage all that vanished while focused (everything got
+// committed) counts as the tree, so the tree's keys keep working; render moves the focus there.
+export function stopOf({ typing, all, commit, hasStageAll }) {
+  return typing ? "message" : all && hasStageAll ? "all" : commit ? "commit" : "tree";
+}
+
+// A failed commit as a one-line note: git (or 1Password signing) can print several lines, and
+// the last says what happened.
+export function failNote(e) {
+  const lines = String(e).replace(/^Error: /, "").split("\n").map((l) => l.trim()).filter(Boolean);
+  return `Commit failed: ${lines[lines.length - 1] ?? "unknown error"}`;
+}

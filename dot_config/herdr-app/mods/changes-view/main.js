@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, ScrollHandle } from "gpui-base";
 import { openInViewer } from "./open.js";
-import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit } from "./commitbox.js";
+import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stopOf, failNote } from "./commitbox.js";
 import { ticked } from "./optimistic.js";
 import { makeTracer } from "./stagelog.js";
 import { stageState, combine, wantStage, stageArgs, stagedCount, hasMarkers, writePaths } from "./staging.js";
@@ -234,7 +234,7 @@ export default class Changes extends View {
   toggle(path) { this.collapsed.has(path) ? this.collapsed.delete(path) : this.collapsed.add(path); }
 
   // Where the keyboard is: Stage all, the tree, the message box or the Commit button.
-  stop() { return this.typing ? "message" : this.allHandle.is_focused() ? "all" : this.commitHandle.is_focused() ? "commit" : "tree"; }
+  stop() { return stopOf({ typing: this.typing, all: this.allHandle.is_focused(), commit: this.commitHandle.is_focused(), hasStageAll: this.canStageAll() }); }
   canStageAll() { return this.files.some(f => f.stage !== "conflict"); }
   // "commit", "wait" (a refresh is running: the commit is queued for its answer) or "no".
   // A commit queued in this folder counts as busy, so a second Cmd+Enter doesn't queue another.
@@ -422,7 +422,7 @@ export default class Changes extends View {
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
         if (this.current(context)) { this.message = ""; this.input.set_value(""); }
         this.drafts.delete(context.key);
-      } catch (e) { if (this.current(context)) this.note = `Commit failed: ${e}`; }
+      } catch (e) { if (this.current(context)) this.note = failNote(e); }
       finally { this.busy = false; if (this.commitHandle.is_focused()) this.take(); this.announce(); this.refresh(cx); cx.notify(); }
     });
     cx.notify();
@@ -446,6 +446,8 @@ export default class Changes extends View {
     if (git !== this.seenGit) { this.seenGit = git; cx.timer.after(0, cx => { if (this.loading) this.again = true; else this.refresh(cx); }); }
     const asked = shared("changes-view.focus") ?? 0;
     if (asked !== this.asked) { this.asked = asked; this.later(cx); }
+    // Stage all went away while it had the keyboard (everything committed): hand it to the tree.
+    if (this.allHandle.is_focused() && !this.canStageAll()) this.later(cx);
     const focusedNow = this.handle.is_focused();
     if (focusedNow && !this.wasFocused) resolveRoot(location(), cx, true); // just gained the keyboard
     this.wasFocused = focusedNow; this.order = []; this.dirStates = new Map();
