@@ -1,3 +1,7 @@
+// TEMPORARY. A diagnostic for the staging bugs Phil reported (a box ticking, unticking, then ticking
+// again; unticking a nested file unstaging other files; the tree lagging). Remove it once that's
+// found and fixed, or after a few weeks with no repro: see dotfiles#TBD for what to delete.
+//
 // Kept identical in mods/changes-view and mods/viewer. A small rolling log of stage actions, for
 // working out what a stage button really did. Pure: herdr's exec/readTextFile/writeTextFile are
 // passed in, so `node --test` covers it. The sidebar has its file to itself, but every viewer pane
