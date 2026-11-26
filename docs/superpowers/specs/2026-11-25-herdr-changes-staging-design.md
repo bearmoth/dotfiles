@@ -292,10 +292,15 @@ Changes mod could silently hide the whole Not staged section.
     It can't be set, so two native areas couldn't be kept in step. The viewer drives "a custom
     viewport" from `on_scroll_wheel`, as the d.ts suggests.
   - **Input:** a transparent layer over the list, painted after it so it hears the wheel first.
-    It takes only the sideways part (`delta.x`): trackpad swipes, and Shift+wheel on macOS, which
-    arrives as x. It lets the event go on, so the list still scrolls vertically, diagonals
-    included. Shift+vertical wheel (Linux) is treated as sideways, and that event is stopped so
-    the list doesn't also move down.
+    - It takes `delta.x` only when x is the larger axis. Trackpads report a little x on a vertical
+      swipe, and taking that would creep the text sideways. Shift+wheel on macOS arrives as x, so
+      it is covered too.
+    - A purely sideways event (no y) is stopped, so the vertical-only list can't turn it into a
+      vertical scroll. A diagonal goes on to the list, so its vertical part still scrolls. A plain
+      vertical event is never stopped.
+    - Shift+vertical wheel (Linux) is treated as sideways and stopped, so the list doesn't also
+      move down.
+    - When nothing overflows, nothing is taken or stopped, and Shift+wheel stays vertical.
   - **Limits:** each kind of row has its own limit: the widest line minus the code width visible
     there, plus a little room for the vertical scrollbar. One limit covers the halves and one covers
     full-width rows. The shared offset is clamped to `[0, max]`, the larger of the two. Each kind is

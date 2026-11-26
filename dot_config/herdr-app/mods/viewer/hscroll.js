@@ -22,15 +22,21 @@ export function limits({ pair, full }) {
 // its text never scrolls out of sight while the other kind still has more. Whole px.
 export const drawShift = (x, limit) => Math.round(Math.min(x, limit));
 
-// The sideways part of a wheel or trackpad event, as px to add to the offset. GPUI deltas run
-// opposite to the offset (revealing the right is negative). delta.x covers trackpads, and
-// Shift+wheel on macOS, which arrives as x. Elsewhere Shift+wheel arrives as y: vertical says so,
-// and the viewer then stops the event so the list doesn't scroll down as well.
-export function sideways(event) {
+// The sideways part of a wheel or trackpad event, given how far the text can move (max): dx is px
+// to add to the offset, stop says to keep the event from the list. GPUI deltas run opposite to the
+// offset (revealing the right is negative).
+// - x counts only when it's the larger axis: trackpads report a little x on a vertical swipe, and
+//   taking it would creep the text sideways. This covers Shift+wheel on macOS, which arrives as x.
+// - A purely sideways event is stopped: the list only scrolls vertically, and might take x as y.
+//   A diagonal goes on to the list, so its vertical part still scrolls.
+// - Shift+vertical wheel (not macOS) is sideways only, so it is stopped too.
+// - With nothing to scroll (max 0) the event is left alone, and Shift+wheel stays vertical.
+export function sideways(event, max) {
   const x = event.delta?.x ?? 0, y = event.delta?.y ?? 0;
-  if (x) return { dx: -x, vertical: false };
-  if (event.modifiers?.shift && y) return { dx: -y, vertical: true };
-  return { dx: 0, vertical: false };
+  if (max <= 0) return { dx: 0, stop: false };
+  if (Math.abs(x) > Math.abs(y)) return { dx: -x, stop: y === 0 };
+  if (event.modifiers?.shift && y && !x) return { dx: -y, stop: true };
+  return { dx: 0, stop: false };
 }
 
 // The indicator's thumb on a track `track` px long: as wide as the visible share of the longest

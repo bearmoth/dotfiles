@@ -24,22 +24,33 @@ test("maxShift is the largest overshoot of any kind of row, never negative", () 
 
 const wheel = (x, y, shift = false) => ({ delta: { x, y }, modifiers: { shift, control: false, alt: false, platform: false, function: false } });
 
-test("sideways: a horizontal delta moves the text; the list still gets the event", () => {
+test("sideways: a sideways swipe moves the text and is kept from the list, so it can't turn into vertical", () => {
   // GPUI deltas run opposite to the offset: a swipe that reveals the right is negative.
-  assert.deepEqual(sideways(wheel(-30, 0)), { dx: 30, vertical: false });
-  assert.deepEqual(sideways(wheel(12, -4)), { dx: -12, vertical: false });
+  assert.deepEqual(sideways(wheel(-30, 0), 100), { dx: 30, stop: true });
+  assert.deepEqual(sideways(wheel(12, 0), 100), { dx: -12, stop: true });
 });
 
-test("sideways: a plain vertical wheel is not sideways", () => {
-  assert.deepEqual(sideways(wheel(0, -40)), { dx: 0, vertical: false });
+test("sideways: a mostly sideways diagonal moves the text and still reaches the list", () => {
+  assert.deepEqual(sideways(wheel(-30, 4), 100), { dx: 30, stop: false });
+});
+
+test("sideways: a mostly vertical swipe is vertical only, so the text doesn't creep (trackpads report a little x)", () => {
+  assert.deepEqual(sideways(wheel(3, -40), 100), { dx: 0, stop: false });
+  assert.deepEqual(sideways(wheel(5, 5), 100), { dx: 0, stop: false });
+  assert.deepEqual(sideways(wheel(0, -40), 100), { dx: 0, stop: false });
 });
 
 test("sideways: Shift+vertical wheel scrolls sideways and keeps the list still", () => {
-  assert.deepEqual(sideways(wheel(0, -40, true)), { dx: 40, vertical: true });
+  assert.deepEqual(sideways(wheel(0, -40, true), 100), { dx: 40, stop: true });
 });
 
 test("sideways: Shift with a horizontal delta (macOS turns Shift+wheel into x) takes the x path", () => {
-  assert.deepEqual(sideways(wheel(-40, 0, true)), { dx: 40, vertical: false });
+  assert.deepEqual(sideways(wheel(-40, 0, true), 100), { dx: 40, stop: true });
+});
+
+test("sideways: with nothing to scroll sideways, nothing is stopped; Shift+wheel stays vertical", () => {
+  assert.deepEqual(sideways(wheel(-30, 0), 0), { dx: 0, stop: false });
+  assert.deepEqual(sideways(wheel(0, -40, true), 0), { dx: 0, stop: false });
 });
 
 test("thumb: none when nothing overflows", () => {

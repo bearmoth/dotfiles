@@ -248,15 +248,12 @@ export default class Viewer extends View {
     if (this.shiftFor !== this.id) { this.shiftFor = this.id; this.splitX = 0; }
   }
 
-  // Sideways wheel or trackpad over side by side moves both halves' text. Only the sideways part
-  // is taken: the event goes on to the list, so vertical scrolling is untouched. The exception is
-  // Shift+vertical wheel (not macOS, which sends it as x): sideways only, so the list is stopped.
+  // Sideways wheel or trackpad over side by side moves both halves' text (sideways() decides what
+  // counts). Vertical scrolling is left to the list; a purely sideways event is kept from it.
   scrollSideways(e, cx) {
-    const { dx, vertical } = sideways(e);
+    const { dx, stop } = sideways(e, this.splitMax);
+    if (stop) cx.stop_propagation();
     if (!dx) return;
-    // Nothing to scroll sideways: the wheel stays an ordinary vertical scroll.
-    if (vertical && this.splitMax <= 0) return;
-    if (vertical) cx.stop_propagation();
     const x = clampShift(this.splitX + dx, this.splitMax);
     if (x !== this.splitX) { this.splitX = x; cx.notify(); }
   }
