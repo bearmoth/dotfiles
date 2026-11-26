@@ -171,6 +171,8 @@ export default class Changes extends View {
           git(["diff", "HEAD", "--numstat", "-z", "--no-renames"]),
         ]);
         if (status.code !== 0) throw new Error(status.stderr);
+        // Already stale (one of our writes finished meanwhile): skip the reads below, run again.
+        if (this.current(context) && this.ledger.gen !== from) { this.again = true; return; }
         const stats = {};
         const results = head.code === 0 ? [headDiff] : [await git(["diff", "--cached", "--numstat", "-z", "--no-renames"]), await git(["diff", "--numstat", "-z", "--no-renames"])];
         for (const result of results) {
