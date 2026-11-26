@@ -2,27 +2,53 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { signal, decode, sameRepo, covers, gitError } from "./signals.js";
+import { signal, history, latest, since, KEEP, sameRepo, covers, gitError } from "./signals.js";
 
-test("signal: a string (shared values are compared by value), carrying the repo and a fresh n", () => {
-  const a = signal({ root: "/r", on: null, paths: ["a.js"] }), b = signal({ root: "/r", on: null, paths: ["a.js"] });
-  assert.equal(typeof a, "string");
-  assert.notEqual(a, b); // two writes in a row are two signals
-  assert.deepEqual({ ...decode(a), n: 0 }, { root: "/r", on: null, paths: ["a.js"], n: 0 });
+test("signal: a string (shared values are compared by value) holding the recent signals, newest last", () => {
+  const a = signal(null, { root: "/r", on: null, paths: ["a.js"] }), b = signal(a, { root: "/r", paths: ["b.js"] });
+  assert.equal(typeof b, "string");
+  assert.notEqual(a, b);
+  assert.deepEqual(history(b).map((x) => x.paths[0]), ["a.js", "b.js"]);
+  assert.equal(history(b)[1].on, null);
+  assert.ok(history(b)[1].n > history(b)[0].n); // n counts up per key, even within one millisecond
 });
 
-test("decode: the old number form, junk and nothing are all ignored", () => {
-  for (const raw of [1732700000000, "not json", "", null, undefined, "42", "null"]) assert.equal(decode(raw), null, String(raw));
-  assert.equal(decode(JSON.stringify({ n: 1 })), null); // no repo: can't be ours
+test("signal: only the last KEEP are kept", () => {
+  let raw = null;
+  for (let i = 0; i < KEEP + 3; i++) raw = signal(raw, { root: "/r", i });
+  assert.equal(history(raw).length, KEEP);
+  assert.equal(history(raw).at(-1).i, KEEP + 2);
+});
+
+test("history: the old number and single-object forms, junk and nothing are all ignored", () => {
+  for (const raw of [1732700000000, "not json", "", null, undefined, "42", "null", JSON.stringify({ root: "/r", n: 1 })]) assert.deepEqual(history(raw), [], String(raw));
+  assert.deepEqual(history(JSON.stringify([{ n: 1 }, { root: "/r", n: 2 }])).map((x) => x.n), [2]); // no repo: can't be ours
+});
+
+test("since: every signal after the last one seen, so two in one frame are both heard", () => {
+  // The viewer's write failed, and the sidebar's own write ended before the sidebar next rendered.
+  const seen = latest(signal(null, { root: "/r", src: "S" }));
+  let raw = signal(signal(null, { root: "/r", src: "S" }), { root: "/r", src: "V", op: "v1", ok: false, error: "x" });
+  raw = signal(raw, { root: "/r", src: "S" });
+  const got = since(raw, seen, "S");
+  assert.deepEqual(got.items.map((x) => x.op), ["v1"]); // the sidebar's own is skipped, the viewer's isn't lost
+  assert.equal(got.seen, latest(raw));
+  assert.deepEqual(since(raw, got.seen, "S").items, []); // and each is heard once
+});
+
+test("since: two viewers in one frame are both heard; nothing new leaves seen alone", () => {
+  const raw = signal(signal(null, { root: "/r", src: "V1", op: "a" }), { root: "/r", src: "V2", op: "b" });
+  assert.deepEqual(since(raw, 0, "S").items.map((x) => x.op), ["a", "b"]);
+  assert.deepEqual(since(null, 7, "S"), { items: [], seen: 7 });
 });
 
 test("sameRepo: root and machine must both match (a missing machine is local)", () => {
-  const s = decode(signal({ root: "/r", on: null }));
+  const one = (body) => history(signal(null, body))[0], s = one({ root: "/r", on: null });
   assert.equal(sameRepo(s, "/r", null), true);
   assert.equal(sameRepo(s, "/r", undefined), true);
   assert.equal(sameRepo(s, "/other", null), false);
   assert.equal(sameRepo(s, "/r", "box"), false);
-  assert.equal(sameRepo(decode(signal({ root: "/r", on: "box" })), "/r", "box"), true);
+  assert.equal(sameRepo(one({ root: "/r", on: "box" }), "/r", "box"), true);
   assert.equal(sameRepo(null, "/r", null), false);
 });
 

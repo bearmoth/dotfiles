@@ -147,9 +147,9 @@ test("ledger: settling a write it never saw (another folder's) only bumps the co
 
 // hear(): the sidebar's side of the viewer's signals (git.stage, then git.changed).
 import { hear } from "./optimistic.js";
-import { signal, decode } from "./signals.js";
+import { signal, history } from "./signals.js";
 
-const sig = (body) => decode(signal({ root: "/r", on: null, ...body }));
+const sig = (body) => history(signal(null, { root: "/r", on: null, ...body }))[0];
 
 test("hear: the viewer's 'about to stage' ticks its file here at once", () => {
   const out = hear(ledger(), sig({ paths: ["a.js"], stage: true, op: "v1" }), null, "/r", null, 5);
@@ -227,4 +227,25 @@ test("viewer path: a refresh that started after the tick but read before the wri
   l = hear(early.ledger, null, sig({ paths: ["a.js"], op: "v1", ok: true }), "/r", null, 0).ledger;
   assert.equal(land(l, r0, 0).apply, false); // or lands after git.changed: thrown away
   assert.equal(box(git(" M"), l), "staged");
+});
+
+// hearAll(): everything heard since the last render, in one go (review B F2).
+import { hearAll } from "./optimistic.js";
+
+test("hearAll: a failed viewer write and another write in the same frame: the tick still goes, the note shows", () => {
+  let l = hear(ledger(), sig({ paths: ["a.js"], stage: true, op: "v1" }), null, "/r", null, 0).ledger;
+  const out = hearAll(l, [], [sig({ paths: ["a.js"], op: "v1", ok: false, error: "Stage failed: x" }), sig({ paths: ["b.js"] })], "/r", null, 0);
+  assert.equal(box(git(" M"), out.ledger), "unstaged");
+  assert.equal(out.note, "a.js: Stage failed: x");
+  assert.equal(out.refresh, true);
+});
+
+test("hearAll: starts are heard before ends, so a quick write's done never comes before its tick", () => {
+  const out = hearAll(ledger(), [sig({ paths: ["a.js"], stage: true, op: "v1" })], [sig({ paths: ["a.js"], op: "v1", ok: true })], "/r", null, 0);
+  assert.equal(out.ledger.ops[0].done, out.ledger.gen);
+});
+
+test("hearAll: nothing about this repo is null", () => {
+  assert.equal(hearAll(ledger(), [sig({ root: "/x", paths: ["a"], stage: true })], [], "/r", null, 0), null);
+  assert.equal(hearAll(ledger(), [], [], "/r", null, 0), null);
 });

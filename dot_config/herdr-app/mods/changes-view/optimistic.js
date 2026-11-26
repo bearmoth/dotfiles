@@ -70,3 +70,16 @@ export function hear(l, starting, finished, root, on, now) {
   const note = finished.error ? (finished.paths?.length === 1 ? `${finished.paths[0]}: ${finished.error}` : finished.error) : null;
   return { ledger: l, refresh: true, note };
 }
+
+// Everything heard since the last render: all the starts first (so a quick write's done never comes
+// before its own tick), then the ends. Same result shape as hear(); a failure's note wins over a
+// later success's "clear" in the same batch (the last failure if several).
+export function hearAll(l, starts, ends, root, on, now) {
+  let out = null;
+  for (const [s, f] of [...starts.map((s) => [s, null]), ...ends.map((f) => [null, f])]) {
+    const h = hear(out?.ledger ?? l, s, f, root, on, now);
+    if (!h) continue;
+    out = { ledger: h.ledger, refresh: Boolean(out?.refresh || h.refresh), note: typeof h.note === "string" ? h.note : typeof out?.note === "string" ? out.note : h.note ?? out?.note };
+  }
+  return out;
+}

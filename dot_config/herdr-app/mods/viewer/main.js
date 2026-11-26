@@ -6,7 +6,7 @@ import { v_flex, h_flex, Editor, EditorState, Scrollbar, v_virtual_list, Virtual
 import { props, shared, setShared, exec, readTextFile, writeTextFile, watchFolder, theme, settings, nextCommand, checking } from "herdr";
 import { SECTION, countLines, diffRows, sectionAt, conflictLines, capLines, resolveBlock, splitPatch, hunkPatch, splitRows, canSplit } from "./diff.js";
 import { makeTracer } from "./stagelog.js";
-import { signal, decode, sameRepo, covers, gitError } from "./signals.js";
+import { signal, latest, since, sameRepo, covers, gitError } from "./signals.js";
 import { extraWatch, watcher, ignorable } from "./watch.js";
 import { loads, clampScroll, overlayRows } from "./pane.js";
 import { stageState, wantStage, stageArgs, isConflict, hasMarkers } from "./staging.js";
@@ -46,7 +46,7 @@ export default class Viewer extends View {
     // Keyboard: focusable (mod.json), so cmd-h/l (pane.go) sends "focus". A file hands it to the
     // editor (a text cursor, arrow keys); a diff keeps it here and moves a line cursor (j/k, arrows).
     // Enter in Files/Changes opens with focus: true, and the content takes the keyboard once loaded.
-    this.handle = cx.focus_handle(); this.dscroll = VirtualListScrollHandle.new(); this.seenGit = shared("git.changed") ?? null; this.dline = 0; this.wantFocus = false; this.loads = loads();
+    this.handle = cx.focus_handle(); this.dscroll = VirtualListScrollHandle.new(); this.src = `v${Math.random().toString(36).slice(2, 10)}`; this.seenGit = latest(shared("git.changed")); this.dline = 0; this.wantFocus = false; this.loads = loads();
     if (!checking()) cx.spawn(async cx => {
       for (;;) { if (await nextCommand() === "focus") this.takeKeys(); cx.notify(); }
     });
@@ -80,7 +80,8 @@ export default class Viewer extends View {
   // Tell the other mods (the Changes sidebar) that git's index changed in this repo, so they refresh
   // now instead of waiting for the folder watch or a timer. We have just reloaded ourselves.
   trace = makeTracer({ exec, readTextFile, writeTextFile }, "/tmp/herdr-stage-viewer.log");
-  announce(it, body = {}) { const raw = signal({ ...body, root: it.root, on: it.on }); this.seenGit = raw; setShared("git.changed", raw); }
+  // Appended to the recent signals (signals.js), so it can't wipe out one not heard yet.
+  announce(it, body = {}) { setShared("git.changed", signal(shared("git.changed"), { ...body, root: it.root, on: it.on, src: this.src })); }
 
   item() { return (shared("viewer.items") ?? {})[this.vid] ?? null; }
 
@@ -88,19 +89,17 @@ export default class Viewer extends View {
   sync(cx) {
     const it = this.item(), id = it ? `${it.kind}|${it.on ?? ""}|${it.abs}|${it.n ?? 0}` : null;
     // Another mod staged or committed in this repo: reload what is shown (unchanged content is left alone).
-    const g = shared("git.changed") ?? null;
-    if (g !== this.seenGit) {
-      this.seenGit = g;
-      const s = decode(g);
-      if (it && id === this.id && sameRepo(s, it.root, it.on)) {
-        // A write from the sidebar that reached this file and failed says so here too; one that works clears it.
-        if (covers(s.paths, it.rel)) {
-          if (s.error) this.stageError = this.heardError = s.error;
-          else if (this.stageError && this.stageError === this.heardError) this.stageError = this.heardError = null;
-        }
-        if (it.kind === "diff") cx.timer.after(0, cx => { if (this.id === id) this.load(it, id, cx); });
-      }
+    // Every signal since the last render, not just the newest (two can land in one frame).
+    const heard = since(shared("git.changed"), this.seenGit, this.src);
+    this.seenGit = heard.seen;
+    const mine = it && id === this.id ? heard.items.filter(s => sameRepo(s, it.root, it.on)) : [];
+    for (const s of mine) {
+      // A write from the sidebar that reached this file and failed says so here too; one that works clears it.
+      if (!covers(s.paths, it.rel)) continue;
+      if (s.error) this.stageError = this.heardError = s.error;
+      else if (this.stageError && this.stageError === this.heardError) this.stageError = this.heardError = null;
     }
+    if (mine.length && it.kind === "diff") cx.timer.after(0, cx => { if (this.id === id) this.load(it, id, cx); });
     if (id === this.id) return;
     this.id = id; this.unwatch(); this.code?.release(); this.code = null; this.text = null; this.lines = null; this.setLines([]); this.msg = null; this.dline = 0; this.stage = null; this.stageError = null; this.raw = null;
     if (!it) return;
@@ -209,7 +208,7 @@ export default class Viewer extends View {
     this.staging = true; this.stageError = null;
     const t0 = Date.now(), before = this.stage, op = `v${this.vid}-${t0}`; let code = null, err = null, failed = null;
     // The tree ticks now, not when git finishes; the op id lets it match the "done" signal below.
-    if (!resolving) setShared("git.stage", signal({ root: it.root, on: it.on, paths: [it.rel], stage, op }));
+    if (!resolving) setShared("git.stage", signal(shared("git.stage"), { root: it.root, on: it.on, paths: [it.rel], stage, op, src: this.src }));
     cx.spawn(async cx => {
       try {
         if (resolving && hasMarkers(await readTextFile(it.abs, { on: it.on }).catch(() => "") ?? "")) throw new Error("still has conflict markers");

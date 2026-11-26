@@ -1,19 +1,36 @@
 // Kept identical in mods/changes-view and mods/viewer (mods cannot import across folders).
 // Pure helpers for the signals the two mods send each other through shared values:
-//   "git.stage"   a write is about to run: { root, on, paths, stage, op, n } (the sidebar ticks now);
-//   "git.changed" a write finished:        { root, on, n, paths?, op?, ok?, error? } (error: the
+//   "git.stage"   a write is about to run: { root, on, paths, stage, op, src, n } (the sidebar ticks now);
+//   "git.changed" a write finished:        { root, on, paths?, op?, ok?, error?, src, n } (error: the
 //                 note to show, so a write that failed in one mod shows in the other too).
-// Both are JSON strings: shared values are compared by value, and each carries its repo, so only
-// views of that repo (on that machine) react.
+// Each value is a JSON string (shared values are compared by value) holding the last KEEP signals,
+// not just the last one: two writes ending in one frame (the viewer's failure, then the sidebar's
+// own) must both be heard. n counts up per key; a reader takes those after the last n it saw, and
+// skips its own (src: which copy sent it). Each carries its repo, so only views of that repo (on
+// that machine) react.
+export const KEEP = 8;
 
-let count = 0;
-// n is unique per signal, so two writes in a row are two different values.
-export const signal = (body) => JSON.stringify({ ...body, on: body.on ?? null, n: Date.now() + (++count % 1000) / 1000 });
+const valid = (s) => Boolean(s) && typeof s === "object" && typeof s.root === "string" && typeof s.n === "number";
 
-// The signal's body, or null for anything else (the old number form, junk, no repo).
-export function decode(raw) {
-  if (typeof raw !== "string") return null;
-  try { const s = JSON.parse(raw); return s && typeof s === "object" && typeof s.root === "string" ? s : null; } catch { return null; }
+// The signals a value holds, oldest first; none for anything else (the old forms, junk).
+export function history(raw) {
+  if (typeof raw !== "string") return [];
+  try { const v = JSON.parse(raw); return Array.isArray(v) ? v.filter(valid) : []; } catch { return []; }
+}
+
+// The value after one more signal (`raw` is the key's current value).
+export function signal(raw, body) {
+  const past = history(raw), n = Math.max(Date.now(), (past.at(-1)?.n ?? 0) + 1);
+  return JSON.stringify([...past, { ...body, on: body.on ?? null, n }].slice(-KEEP));
+}
+
+// The newest n in a value (0 for none): what a reader starting up has already "seen".
+export const latest = (raw) => history(raw).at(-1)?.n ?? 0;
+
+// The signals after `seen`, less this copy's own (`self`), and the new `seen`.
+export function since(raw, seen, self) {
+  const fresh = history(raw).filter((s) => s.n > seen);
+  return { items: fresh.filter((s) => s.src === undefined || s.src !== self), seen: fresh.at(-1)?.n ?? seen };
 }
 
 export const sameRepo = (s, root, on) => Boolean(s) && s.root === root && (s.on ?? null) === (on ?? null);

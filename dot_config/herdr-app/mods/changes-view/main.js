@@ -2,9 +2,9 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, ScrollHandle } from "gpui-base";
 import { openInViewer } from "./open.js";
 import { focusStops, nextStop, mergeMessage } from "./commitbox.js";
-import { ledger, issue, settle, bump, land, shown, hear } from "./optimistic.js";
+import { ledger, issue, settle, bump, land, shown, hearAll } from "./optimistic.js";
 import { makeTracer } from "./stagelog.js";
-import { signal, decode, gitError } from "./signals.js";
+import { signal, latest, since, gitError } from "./signals.js";
 import { extraWatch, watcher, ignorable } from "./watch.js";
 import { stageState, combine, wantStage, stageArgs, stagedCount, hasMarkers, writePaths } from "./staging.js";
 // Stock Changes, but picking a file opens its diff in the tab's viewer pane (mods/viewer)
@@ -81,7 +81,7 @@ const byName = (a, b) => a[0].localeCompare(b[0]);
 let writeCount = 0;
 export default class Changes extends View {
   init(_props, cx) {
-    this.gitFiles = []; this.ledger = ledger(); this.files = []; this.tree = tree([]); this.collapsed = new Set(); this.order = []; this.message = ""; this.drafts = new Map(); this.handle = cx.focus_handle(); this.allHandle = cx.focus_handle(); this.commitHandle = cx.focus_handle(); this.prefilled = new Map(); this.pending = 0; this.seenGit = shared("git.changed") ?? null; this.seenStage = shared("git.stage") ?? null; this.scroll = ScrollHandle.new(); this.cursor = null;
+    this.gitFiles = []; this.ledger = ledger(); this.files = []; this.tree = tree([]); this.collapsed = new Set(); this.order = []; this.message = ""; this.drafts = new Map(); this.handle = cx.focus_handle(); this.allHandle = cx.focus_handle(); this.commitHandle = cx.focus_handle(); this.prefilled = new Map(); this.pending = 0; this.src = `s${Math.random().toString(36).slice(2, 10)}`; this.seenGit = latest(shared("git.changed")); this.seenStage = latest(shared("git.stage")); this.scroll = ScrollHandle.new(); this.cursor = null;
     // Keyboard: pane.go (cmd-h/j/k/l) or cmd-g (via tabbar, a shared timestamp) gives this view
     // the keyboard. keys.json "mod:changes-view" routes cmd-h/j/k/l here so leaving repaints at once.
     this.asked = shared("changes-view.focus") ?? 0;
@@ -231,7 +231,8 @@ export default class Changes extends View {
 
   // Tell the viewer (and any other copy) that git's index changed in this repo: it reloads the diff it shows.
   trace = makeTracer({ exec, readTextFile, writeTextFile }, "/tmp/herdr-stage-sidebar.log");
-  announce(root, on, body = {}) { const raw = signal({ ...body, root, on }); this.seenGit = raw; setShared("git.changed", raw); }
+  // Appended to the recent signals (signals.js), so it can't wipe out one this copy hasn't heard yet.
+  announce(root, on, body = {}) { setShared("git.changed", signal(shared("git.changed"), { ...body, root, on, src: this.src })); }
 
   // Take the keyboard from a timer callback: focus() is refused while rendering.
   later(cx) { cx.timer.after(0, cx => { this.take(); cx.notify(); }); }
@@ -383,8 +384,8 @@ export default class Changes extends View {
   }
 
   // The viewer is about to write (tick its file now) or has written (settle that, refresh): optimistic.js.
-  heard(starting, finished, cx) {
-    const h = hear(this.ledger, starting, finished, this.root, this.on, Date.now());
+  heard(starts, ends, cx) {
+    const h = hearAll(this.ledger, starts, ends, this.root, this.on, Date.now());
     if (!h) return;
     this.ledger = h.ledger; this.show();
     // A write that failed in the viewer shows here too (Phil may have moved on to another file);
@@ -451,12 +452,10 @@ export default class Changes extends View {
     // cmd-g (tabbar) asks for the keyboard through a shared timestamp: this view may have been hidden.
     // The viewer staged something: refresh now, not when the folder watch or the timer gets round to it.
     // Both signals carry their repo: a write in another repo leaves this view alone.
-    const early = shared("git.stage") ?? null, git = shared("git.changed") ?? null;
-    if (early !== this.seenStage || git !== this.seenGit) {
-      const starting = early !== this.seenStage ? decode(early) : null, finished = git !== this.seenGit ? decode(git) : null;
-      this.seenStage = early; this.seenGit = git;
-      cx.timer.after(0, cx => this.heard(starting, finished, cx));
-    }
+    // Every signal since the last render is heard, not just the newest (two can land in one frame).
+    const starts = since(shared("git.stage"), this.seenStage, this.src), ends = since(shared("git.changed"), this.seenGit, this.src);
+    this.seenStage = starts.seen; this.seenGit = ends.seen;
+    if (starts.items.length || ends.items.length) cx.timer.after(0, cx => this.heard(starts.items, ends.items, cx));
     const asked = shared("changes-view.focus") ?? 0;
     if (asked !== this.asked) { this.asked = asked; this.later(cx); }
     const focusedNow = this.handle.is_focused();
