@@ -18,6 +18,11 @@ test("extraWatch: a folder whose name only starts the same is not 'under' it", (
   assert.equal(extraWatch("/a/b", "/a/bc/.git"), "/a/bc/.git");
 });
 
+test("extraWatch: an old git (before 2.13) echoes --absolute-git-dir back: not a path, not watched", () => {
+  assert.equal(extraWatch("/a/b", "--absolute-git-dir"), null);
+  assert.equal(extraWatch("/a/b", ".git"), null);
+});
+
 test("extraWatch: nothing to go on, nothing extra", () => {
   assert.equal(extraWatch("/a/b", ""), null);
   assert.equal(extraWatch("", "/x/.git"), null);

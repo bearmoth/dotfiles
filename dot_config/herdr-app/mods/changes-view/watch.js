@@ -9,7 +9,8 @@
 // needs. A commit's branch ref is in the common dir, but the commit also writes the files above.
 export function extraWatch(root, gitDir) {
   const r = (root || "").replace(/\/+$/, ""), g = (gitDir || "").replace(/\/+$/, "");
-  if (!r || !g) return null;
+  // Absolute paths only: git older than 2.13 echoes the unknown --absolute-git-dir back instead.
+  if (!r || !g.startsWith("/")) return null;
   return g === r || g.startsWith(r + "/") ? null : g;
 }
 
