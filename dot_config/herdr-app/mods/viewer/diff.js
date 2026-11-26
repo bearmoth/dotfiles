@@ -122,12 +122,39 @@ export function canSplit(rows) {
   return !rows.some(r => r.kind === "<" || r.kind === ">" || r.kind === "|" || r.kind === "!");
 }
 
-// The inline rows as side-by-side rows. Section and hunk rows pass through as the same objects
-// (hunk buttons and the pinned header look for them). Each other row is a pair: left is the old
-// file, right the new. A run of removed lines pairs with the added run after it, row by row; the
-// longer run's extras face null, an empty cell. A context line shows on both sides, each
-// numbered in its own file.
+// The inline rows as side-by-side rows, decided per section. A section that adds or deletes a
+// whole file (only + rows, or only - rows, and no context) passes through as inline rows: one side
+// would be empty, so it gets the full width. In every other section, section and hunk rows pass
+// through as the same objects (hunk buttons and the pinned header look for them), and each other
+// row is a pair: left is the old file, right the new. A run of removed lines pairs with the added
+// run after it, row by row; the longer run's extras face null, an empty cell. A context line shows
+// on both sides, each numbered in its own file.
 export function splitRows(rows) {
+  const out = [];
+  for (const section of sections(rows)) out.push(...(wholeFile(section) ? section : pairUp(section)));
+  return out;
+}
+
+// Side by side, or null when the diff should stay inline: a conflict view, or no section pairs.
+export function sideBySide(rows) {
+  if (!canSplit(rows)) return null;
+  const out = splitRows(rows);
+  return out.some(r => r.kind === "pair") ? out : null;
+}
+
+// Each section from its header to the next; rows before the first header form one of their own.
+function sections(rows) {
+  const out = [];
+  rows.forEach((r, i) => { if (r.kind === "#" || i === 0) out.push([]); out[out.length - 1].push(r); });
+  return out;
+}
+
+function wholeFile(section) {
+  const kinds = new Set(section.filter(r => r.kind === "+" || r.kind === "-" || r.kind === " ").map(r => r.kind));
+  return kinds.size === 1 && !kinds.has(" ");
+}
+
+function pairUp(rows) {
   const out = [];
   for (let i = 0; i < rows.length;) {
     const row = rows[i];

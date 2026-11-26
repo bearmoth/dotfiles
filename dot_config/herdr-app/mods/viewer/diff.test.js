@@ -155,3 +155,40 @@ test("only ordinary diffs can split: a conflict view stays inline", () => {
   assert.equal(canSplit(diffRows(conflictLines(conflicted))), false);
   assert.equal(canSplit(diffRows([SECTION + "Resolved · will be staged (compared with last commit)", "@@ -1,1 +1,1 @@", "-a", "+b"])), true);
 });
+
+import { sideBySide } from "./diff.js";
+
+test("a whole-file add or delete section stays inline (full width), the same row objects", () => {
+  const added = diffRows([SECTION + "Not staged · new file", "@@ -0,0 +1,2 @@", "+a", "+b"]);
+  const out = splitRows(added);
+  assert.equal(out.length, added.length);
+  out.forEach((r, i) => assert.equal(r, added[i]));
+  const removed = diffRows([SECTION + "Staged", "@@ -1,2 +0,0 @@", "-a", "-b", "\\ No newline at end of file"]);
+  splitRows(removed).forEach((r, i) => assert.equal(r, removed[i]));
+});
+
+test("an insertion with context around it still pairs: only a section with no context is whole-file", () => {
+  assert.deepEqual(split([SECTION + "Not staged", "@@ -5,2 +5,3 @@", " a", "+new", " b"]), [
+    "#", "@", [[" ", 5, "a"], [" ", 5, "a"]], [null, ["+", 6, "new"]], [[" ", 6, "b"], [" ", 7, "b"]],
+  ]);
+});
+
+test("decided per section: a staged new file then edited is inline above, paired below", () => {
+  const rows = diffRows([SECTION + "Staged", "@@ -0,0 +1,2 @@", "+a", "+b", SECTION + "Not staged", "@@ -1,2 +1,2 @@", " a", "-b", "+B"]);
+  const out = splitRows(rows);
+  assert.deepEqual(out.map(r => r.kind), ["#", "@", "+", "+", "#", "@", "pair", "pair"]);
+  out.slice(0, 5).forEach((r, i) => assert.equal(r, rows[i]));
+  assert.equal(sectionAt(out, out.length - 1), rows[4]);
+});
+
+test("rows before any section header count as a section of their own", () => {
+  assert.deepEqual(split(["@@ -0,0 +1,1 @@", "+only"]), ["@", "+"]);
+});
+
+test("sideBySide: split rows when some section pairs, else null so the view stays inline", () => {
+  assert.equal(sideBySide(diffRows([SECTION + "Not staged · new file", "@@ -0,0 +1,1 @@", "+a"])), null);
+  assert.equal(sideBySide(diffRows([SECTION + "Staged", "(no text changes)"])), null);
+  assert.equal(sideBySide(diffRows(conflictLines(conflicted))), null);
+  const mixed = sideBySide(diffRows(lines));
+  assert.ok(mixed.some(r => r.kind === "pair"));
+});
