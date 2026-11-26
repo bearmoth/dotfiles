@@ -38,12 +38,13 @@ export const sameRepo = (s, root, on) => Boolean(s) && s.root === root && (s.on 
 // Whether a write given `paths` (files, folders or ".") reaches the file `rel`.
 export const covers = (paths, rel) => Array.isArray(paths) && paths.some((q) => q === "." || rel === q || rel.startsWith(q + "/"));
 
-// A failed git write as one short line for a note. A held index.lock (lazygit or an agent writing
-// at the same moment) is said plainly and briefly (the viewer header has room for about 40
-// characters); otherwise git's last error line, as `git apply` ends with it.
+// A failed git write as one short line for a note. A held index.lock is named, briefly (the viewer
+// header has room for about 40 characters): usually lazygit or an agent writing at that moment,
+// but a crashed git leaves it behind, and then only removing it helps. Otherwise git's last
+// error line, as `git apply` ends with it.
 export function gitError(e) {
   const text = String(e ?? "").replace(/^Error: /, "").trim();
-  if (/index\.lock'?: File exists/.test(text)) return "git is busy · try again";
+  if (/index\.lock'?: File exists/.test(text)) return "index.lock held (git busy?) · try again";
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
   const errors = lines.filter((l) => /^(fatal|error):/.test(l));
   return (errors.at(-1) ?? lines[0] ?? "unknown error").replace(/^(fatal|error): /, "");

@@ -65,9 +65,9 @@ const LOCKED = `fatal: Unable to create '/private/tmp/r/.git/index.lock': File e
 
 Another git process seems to be running in this repository, or the lock file may be stale`;
 
-test("gitError: a held index.lock says plainly that git is busy", () => {
-  assert.equal(gitError(LOCKED), "git is busy · try again");
-  assert.equal(gitError(new Error(LOCKED)), "git is busy · try again");
+test("gitError: a held index.lock is named (a crashed one stays until removed), under 40 characters", () => {
+  assert.equal(gitError(LOCKED), "index.lock held (git busy?) · try again");
+  assert.equal(gitError(new Error(LOCKED)), "index.lock held (git busy?) · try again");
 });
 
 test("gitError: otherwise git's last error line, without its fatal:/error: prefix", () => {
