@@ -2,7 +2,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, ScrollHandle } from "gpui-base";
 import { openInViewer } from "./open.js";
 import { focusStops, nextStop, mergeMessage } from "./commitbox.js";
-import { ledger, issue, settle, land, shown, hear } from "./optimistic.js";
+import { ledger, issue, settle, bump, land, shown, hear } from "./optimistic.js";
 import { makeTracer } from "./stagelog.js";
 import { signal, decode, gitError } from "./signals.js";
 import { extraWatch, watcher, ignorable } from "./watch.js";
@@ -253,7 +253,7 @@ export default class Changes extends View {
   // Where the keyboard is: Stage all, the tree, the message box or the Commit button.
   stop() { return this.typing ? "message" : this.allHandle.is_focused() ? "all" : this.commitHandle.is_focused() ? "commit" : "tree"; }
   canStageAll() { return this.files.some(f => f.stage !== "conflict"); }
-  canCommit() { return Boolean(this.message.trim() && (stagedCount(this.files) || this.merging) && !this.conflictsUnder("").length && this.root && !this.busy && !this.loading); }
+  canCommit() { return Boolean(this.message.trim() && (stagedCount(this.files) || this.merging) && !this.conflictsUnder("").length && this.root && !this.busy); }
   // Tab (dir 1) and shift-tab (dir -1).
   cycle(dir, cx) {
     const to = nextStop(focusStops({ hasStageAll: this.canStageAll(), canCommit: true }), this.stop(), dir);
@@ -425,9 +425,11 @@ export default class Changes extends View {
   stageAll(cx) { if (this.files.some(f => f.stage !== "conflict")) this.stage(writePaths(this.files, ""), this.tree.stage !== "staged", cx); }
 
   commit(cx) {
-    if (!this.message.trim() || !this.root || this.busy || this.loading || !(stagedCount(this.files) || this.merging) || this.conflictsUnder("").length || this.context?.key !== (key() ?? this.context?.key)) return;
+    if (!this.message.trim() || !this.root || this.busy || !(stagedCount(this.files) || this.merging) || this.conflictsUnder("").length || this.context?.key !== (key() ?? this.context?.key)) return;
     const root = this.root, on = this.on, context = this.context, message = this.message.trim();
-    this.busy = true; this.note = null;
+    // No wait for a refresh in flight: the counter bumps at the commit's start and end throw away
+    // any refresh that spans it (optimistic.js), and the refresh in finally brings git's answer.
+    this.busy = true; this.note = null; this.ledger = bump(this.ledger);
     cx.spawn(async (cx) => {
       try {
         // Only what's staged: nothing is added here, so a part-staged file commits only its staged part.
@@ -437,7 +439,7 @@ export default class Changes extends View {
         if (this.current(context)) { this.message = ""; this.input.set_value(""); }
         this.drafts.delete(context.key);
       } catch (e) { if (this.current(context)) this.note = `Commit failed: ${e}`; }
-      finally { this.busy = false; if (this.commitHandle.is_focused()) this.take(); this.announce(root, on); this.refresh(cx); cx.notify(); }
+      finally { this.busy = false; this.ledger = bump(this.ledger); if (this.commitHandle.is_focused()) this.take(); this.announce(root, on); this.refresh(cx); cx.notify(); }
     });
     cx.notify();
   }
