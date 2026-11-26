@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, ScrollHandle } from "gpui-base";
 import { openInViewer } from "./open.js";
-import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox } from "./commitbox.js";
+import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit } from "./commitbox.js";
 import { ticked } from "./optimistic.js";
 import { makeTracer } from "./stagelog.js";
 import { stageState, combine, wantStage, stageArgs, stagedCount, hasMarkers, writePaths } from "./staging.js";
@@ -208,7 +208,7 @@ export default class Changes extends View {
         this.watch(root, cx);
         if (this.open && !files.some((f) => f.path === this.open)) this.open = null;
       } catch (e) { if (this.current(context)) this.error = String(e); }
-      finally { if (this.context === context) { this.loading = false; if (this.again) { this.again = false; this.refresh(cx); } } cx.notify(); }
+      finally { if (this.context === context) { this.loading = false; if (this.again) { this.again = false; this.refresh(cx); } this.flushCommit(cx); } cx.notify(); }
     });
   }
 
@@ -236,7 +236,16 @@ export default class Changes extends View {
   // Where the keyboard is: Stage all, the tree, the message box or the Commit button.
   stop() { return this.typing ? "message" : this.allHandle.is_focused() ? "all" : this.commitHandle.is_focused() ? "commit" : "tree"; }
   canStageAll() { return this.files.some(f => f.stage !== "conflict"); }
-  canCommit() { return Boolean(this.message.trim() && (stagedCount(this.files) || this.merging) && !this.conflictsUnder("").length && this.root && !this.busy && !this.loading); }
+  // "commit", "wait" (a refresh is running: the commit is queued for its answer) or "no".
+  // A commit queued in this folder counts as busy, so a second Cmd+Enter doesn't queue another.
+  // (One queued in a folder since left is dropped when this folder's refresh ends.)
+  queuedHere() { return Boolean(this.queued) && this.queued === this.context; }
+  commitState() {
+    return commitRequest({ message: this.message, staged: stagedCount(this.files), merging: this.merging, conflicts: this.conflictsUnder("").length, root: this.root,
+      busy: this.busy || this.queuedHere(), loading: this.loading, sameFolder: this.context?.key === (key() ?? this.context?.key) });
+  }
+  // Enabled during a refresh too: pressing it then queues the commit rather than doing nothing.
+  canCommit() { return this.commitState() !== "no"; }
   // Tab (dir 1) and shift-tab (dir -1).
   cycle(dir, cx) {
     const to = nextStop(focusStops({ hasStageAll: this.canStageAll() }), this.stop(), dir);
@@ -388,8 +397,21 @@ export default class Changes extends View {
   // Conflicted files are always left out.
   stageAll(cx) { if (this.files.some(f => f.stage !== "conflict")) this.stage(writePaths(this.files, ""), this.tree.stage !== "staged", cx); }
 
+  // Run a commit asked for during a refresh, once git's answer is in (called as each refresh ends).
+  flushCommit(cx) {
+    if (!this.queued) return;
+    const asked = this.queued; this.queued = null;
+    const next = queuedCommit({ sameVisit: asked === this.context, loading: this.loading, state: this.commitState() });
+    if (next === "wait") this.queued = asked;
+    else if (next === "commit") this.commit(cx);
+    else if (next === "refused") this.note = "Not committed: the changes moved while git was reading. Check them and commit again.";
+  }
+
   commit(cx) {
-    if (!this.message.trim() || !this.root || this.busy || this.loading || !(stagedCount(this.files) || this.merging) || this.conflictsUnder("").length || this.context?.key !== (key() ?? this.context?.key)) return;
+    const state = this.commitState();
+    // A refresh is running: commit once it lands (flushCommit), not silently never.
+    if (state === "wait") { this.queued = this.context; this.note = null; cx.notify(); return; }
+    if (state !== "commit") return;
     const root = this.root, on = this.on, context = this.context, message = this.message.trim();
     this.busy = true; this.note = null;
     cx.spawn(async (cx) => {
@@ -447,7 +469,7 @@ export default class Changes extends View {
       // Message box over Commit button, each the full sidebar width.
       .child(v_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border)
         .child(div().id("commit-message").w_full().min_h(32).px(10).py(6).rounded(8).border_1().border_color(stop === "message" ? t.accent : t.border).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Textarea.new(this.input).text_size(12).text_color(t.foreground)))
-        .child(div().id("commit").track_focus(this.commitHandle).w_full().h(32).px(14).flex().items_center().justify_center().rounded(8).border_1().border_color(stop === "commit" ? t.accent : "#00000000").bg(enabled ? t.solid : t.raised).text_color(enabled ? t.solid_foreground : t.dim).text_size(12).when(enabled, (e) => e.cursor_pointer()).on_click((_e, cx) => this.commit(cx)).child(this.busy ? "Committing…" : conflicts ? `Resolve ${conflicts} conflict${conflicts === 1 ? "" : "s"} first` : this.merging ? "Commit merge" : staged ? `Commit ${staged} file${staged === 1 ? "" : "s"}` : "Commit")));
+        .child(div().id("commit").track_focus(this.commitHandle).w_full().h(32).px(14).flex().items_center().justify_center().rounded(8).border_1().border_color(stop === "commit" ? t.accent : "#00000000").bg(enabled ? t.solid : t.raised).text_color(enabled ? t.solid_foreground : t.dim).text_size(12).when(enabled, (e) => e.cursor_pointer()).on_click((_e, cx) => this.commit(cx)).child(this.busy || this.queuedHere() ? "Committing…" : conflicts ? `Resolve ${conflicts} conflict${conflicts === 1 ? "" : "s"} first` : this.merging ? "Commit merge" : staged ? `Commit ${staged} file${staged === 1 ? "" : "s"}` : "Commit")));
     // Arrived before the tree had rows (e.g. the panel was just shown): place the cursor now.
     if (focusedNow && !this.order.some(r => r.path === this.cursor)) this.cursor = this.order[0]?.path ?? null;
     return v_flex().id("changes").key_context("ChangesPanel").on_action("commitbox-next", (_e, cx) => this.cycle(1, cx)).on_action("commitbox-prev", (_e, cx) => this.cycle(-1, cx)).size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13).track_focus(this.handle)

@@ -1,7 +1,7 @@
 // node --test mods/changes-view  (pure helpers only; the mod itself runs inside herdr-app)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox } from "./commitbox.js";
+import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit } from "./commitbox.js";
 
 test("focusStops: Stage all, tree, message, Commit, top to bottom", () => {
   assert.deepEqual(focusStops({ hasStageAll: true }), ["all", "tree", "message", "commit"]);
@@ -103,4 +103,45 @@ test("mergeBox: a new merge replaces an earlier merge's untouched text, but not 
   assert.deepEqual(mergeBox({ merging: true, fromGit: { text: next }, offered: MSG, message: MSG }), { offered: next, message: next });
   assert.deepEqual(mergeBox({ merging: true, fromGit: { text: "" }, offered: MSG, message: MSG }), { offered: undefined, message: "" });
   assert.deepEqual(mergeBox({ merging: true, fromGit: { text: next }, offered: MSG, message: MSG + "!" }), { offered: undefined, message: null });
+});
+
+// commitRequest: what Cmd+Enter (or Commit) does right now.
+const ready = { message: "fix the thing", staged: 2, merging: false, conflicts: 0, root: "/r", busy: false, loading: false, sameFolder: true };
+
+test("commitRequest: everything in place commits now", () => {
+  assert.equal(commitRequest(ready), "commit");
+  assert.equal(commitRequest({ ...ready, staged: 0, merging: true }), "commit");
+});
+
+test("commitRequest: during a refresh it waits for git's answer instead of doing nothing", () => {
+  assert.equal(commitRequest({ ...ready, loading: true }), "wait");
+});
+
+test("commitRequest: no message, nothing staged, conflicts, no repo, busy or another folder: no", () => {
+  assert.equal(commitRequest({ ...ready, message: "  \n" }), "no");
+  assert.equal(commitRequest({ ...ready, staged: 0 }), "no");
+  assert.equal(commitRequest({ ...ready, conflicts: 1 }), "no");
+  assert.equal(commitRequest({ ...ready, root: null }), "no");
+  assert.equal(commitRequest({ ...ready, busy: true }), "no");
+  assert.equal(commitRequest({ ...ready, sameFolder: false }), "no");
+  // A reason to refuse wins over waiting: the button already shows it, so nothing is queued.
+  assert.equal(commitRequest({ ...ready, loading: true, staged: 0 }), "no");
+});
+
+// queuedCommit: a refresh just finished and a commit was asked for while it ran.
+test("queuedCommit: still loading (a stage asked for another refresh): keep waiting", () => {
+  assert.equal(queuedCommit({ sameVisit: true, loading: true, state: "wait" }), "wait");
+});
+
+test("queuedCommit: git's answer still allows it: commit", () => {
+  assert.equal(queuedCommit({ sameVisit: true, loading: false, state: "commit" }), "commit");
+});
+
+test("queuedCommit: git's answer no longer allows it: refuse out loud", () => {
+  assert.equal(queuedCommit({ sameVisit: true, loading: false, state: "no" }), "refused");
+});
+
+test("queuedCommit: Phil moved to another folder meanwhile: drop it, never commit there", () => {
+  assert.equal(queuedCommit({ sameVisit: false, loading: false, state: "commit" }), "drop");
+  assert.equal(queuedCommit({ sameVisit: false, loading: true, state: "wait" }), "drop");
 });

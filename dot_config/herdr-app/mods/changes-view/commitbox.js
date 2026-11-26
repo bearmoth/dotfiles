@@ -42,3 +42,19 @@ export function mergeBox({ merging, fromGit, offered, message }) {
   if (merging && free && fromGit.text) return { offered: fromGit.text, message: fromGit.text };
   return { offered: undefined, message: untouched ? "" : null };
 }
+
+// What Cmd+Enter (or Commit) does now: "commit", "wait" for the refresh in flight (its answer may
+// change what's staged; in a big repo refreshes take a second or two and come often), or "no".
+export function commitRequest({ message, staged, merging, conflicts, root, busy, loading, sameFolder }) {
+  if (!message.trim() || !root || busy || !(staged || merging) || conflicts || !sameFolder) return "no";
+  return loading ? "wait" : "commit";
+}
+
+// A refresh has finished and a commit was asked for while one ran. `state` is commitRequest's
+// answer now. Waits on while another refresh runs (a stage made meanwhile asks for one), and is
+// dropped if Phil has moved to another folder: it must never commit somewhere else.
+export function queuedCommit({ sameVisit, loading, state }) {
+  if (!sameVisit) return "drop";
+  if (loading) return "wait";
+  return state === "commit" ? "commit" : "refused";
+}
