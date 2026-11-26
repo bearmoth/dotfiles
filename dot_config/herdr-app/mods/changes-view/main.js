@@ -5,7 +5,7 @@ import { focusStops, nextStop, mergeMessage } from "./commitbox.js";
 import { ledger, issue, settle, land, shown, hear } from "./optimistic.js";
 import { makeTracer } from "./stagelog.js";
 import { signal, decode, gitError } from "./signals.js";
-import { extraWatch, watcher } from "./watch.js";
+import { extraWatch, watcher, ignorable } from "./watch.js";
 import { stageState, combine, wantStage, stageArgs, stagedCount, hasMarkers, writePaths } from "./staging.js";
 // Stock Changes, but picking a file opens its diff in the tab's viewer pane (mods/viewer)
 // instead of inside this panel. Nothing opens until you pick a file. The files show as a tree
@@ -125,8 +125,9 @@ export default class Changes extends View {
     };
     this.watches = [root, extraWatch(root, gitDir)].filter(Boolean).map((path) => {
       const w = watcher(watchFolder, path);
+      // Agents' worktrees, objects and lock files under .git can't change this status: skip those batches.
       // A failed watch is started again by the next refresh (the 10 s timer at the latest).
-      cx.spawn(async (cx) => { try { await w.run(() => changed(cx)); } catch { if (this.watched === root) this.watched = null; } });
+      cx.spawn(async (cx) => { try { await w.run((batch) => { if (!ignorable(batch, path, gitDir)) changed(cx); }); } catch { if (this.watched === root) this.watched = null; } });
       return w;
     });
   }

@@ -13,7 +13,24 @@ export function extraWatch(root, gitDir) {
   return g === r || g.startsWith(r + "/") ? null : g;
 }
 
-// Waits on one folder until stopped, calling onChange after each batch of changes. stop() releases
+// A batch of changed paths that can't change what this folder's git status shows, so it needn't
+// cost a refresh. In a main checkout the watch also sees .git, and with agents working in linked
+// worktrees that is a steady stream: their git dirs (.git/worktrees/*, an index rewritten by every
+// git status they run), the shared object store (.git/objects/*), and lock files (index.lock and
+// ref locks; the rename into place arrives as its own event). Lock files count only under the git
+// dir: yarn.lock in the work tree is a real change. A batch holding the watched folder itself means
+// "refresh everything" (watchFolder's bounded batches), and an empty one is never skipped.
+export function ignorable(batch, root, gitDir) {
+  const r = (root || "").replace(/\/+$/, ""), g = (gitDir || "").replace(/\/+$/, "");
+  if (!Array.isArray(batch) || !batch.length || !g) return false;
+  return batch.every((path) => {
+    const p = path.replace(/\/+$/, "");
+    if (p === r) return false;
+    return p.startsWith(g + "/worktrees/") || p.startsWith(g + "/objects/") || ((p === g || p.startsWith(g + "/")) && p.endsWith(".lock"));
+  });
+}
+
+// Waits on one folder until stopped, calling onChange(batch) after each batch of changes. stop() releases
 // the pending watch at once (FolderWatch.cancel), so a folder no longer shown isn't held, and the
 // 64 watches herdr shares between every mod aren't used up by stale loops. A watch that fails
 // (reclaimed, over the Linux size limit) rejects run(); the caller falls back on its timer.
@@ -23,8 +40,8 @@ export function watcher(watchFolder, path) {
     async run(onChange) {
       while (live) {
         pending = watchFolder(path);
-        await pending;
-        if (live) onChange();
+        const batch = await pending;
+        if (live) onChange(batch);
       }
     },
     stop() { live = false; pending?.cancel?.(); },

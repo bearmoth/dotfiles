@@ -7,7 +7,7 @@ import { props, shared, setShared, exec, readTextFile, writeTextFile, watchFolde
 import { SECTION, countLines, diffRows, sectionAt, conflictLines, capLines, resolveBlock, splitPatch, hunkPatch, splitRows, canSplit } from "./diff.js";
 import { makeTracer } from "./stagelog.js";
 import { signal, decode, sameRepo, covers, gitError } from "./signals.js";
-import { extraWatch, watcher } from "./watch.js";
+import { extraWatch, watcher, ignorable } from "./watch.js";
 import { loads, clampScroll, overlayRows } from "./pane.js";
 import { stageState, wantStage, stageArgs, isConflict, hasMarkers } from "./staging.js";
 
@@ -111,21 +111,24 @@ export default class Viewer extends View {
   }
 
   // Reload when anything under the item's folder changes (local folders only; others refresh
-  // when reopened), or its git dir when that is elsewhere (a linked worktree: watch.js).
+  // when reopened). A diff also watches its git dir when that is elsewhere (a linked worktree), and
+  // skips batches that can't change it (agents' worktrees, objects, lock files: watch.js).
   // Unchanged content is left alone, so the scroll position survives.
   watch(it, id, cx) {
     if (it.on) return;
-    const start = (path) => {
+    const start = (path, gitDir) => {
       const w = watcher(watchFolder, path);
       this.watches.push(w);
       // Watch reclaimed or folder gone: content stays as last loaded.
-      cx.spawn(async cx => { try { await w.run(() => { if (this.id === id) this.load(it, id, cx); }); } catch {} });
+      cx.spawn(async cx => { try { await w.run((batch) => { if (this.id === id && !ignorable(batch, path, gitDir)) this.load(it, id, cx); }); } catch {} });
     };
-    start(it.root);
+    if (it.kind !== "diff") return start(it.root, null);
     cx.spawn(async () => {
       const r = await exec("git", ["rev-parse", "--absolute-git-dir"], { cwd: it.root }).catch(() => null);
-      const extra = r?.code === 0 ? extraWatch(it.root, r.stdout.trim()) : null;
-      if (extra && this.id === id) start(extra);
+      const gitDir = r?.code === 0 ? r.stdout.trim() : null, extra = extraWatch(it.root, gitDir);
+      if (this.id !== id) return;
+      start(it.root, gitDir);
+      if (extra) start(extra, gitDir);
     });
   }
   // Stop watching the last item's folders (a new item, or none).
