@@ -2,7 +2,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, ScrollHandle } from "gpui-base";
 import { openInViewer } from "./open.js";
 import { focusStops, nextStop, mergeMessage } from "./commitbox.js";
-import { ticked } from "./optimistic.js";
+import { ledger, issue, settle, bump, land, shown } from "./optimistic.js";
 import { makeTracer } from "./stagelog.js";
 import { signal, decode, sameRepo } from "./signals.js";
 import { stageState, combine, wantStage, stageArgs, stagedCount, hasMarkers, writePaths } from "./staging.js";
@@ -77,9 +77,10 @@ function tree(files) {
   return top;
 }
 const byName = (a, b) => a[0].localeCompare(b[0]);
+let writeCount = 0;
 export default class Changes extends View {
   init(_props, cx) {
-    this.files = []; this.tree = tree([]); this.collapsed = new Set(); this.order = []; this.message = ""; this.drafts = new Map(); this.handle = cx.focus_handle(); this.allHandle = cx.focus_handle(); this.commitHandle = cx.focus_handle(); this.prefilled = new Map(); this.pending = 0; this.seenGit = shared("git.changed") ?? null; this.seenStage = shared("git.stage") ?? null; this.scroll = ScrollHandle.new(); this.cursor = null;
+    this.gitFiles = []; this.ledger = ledger(); this.files = []; this.tree = tree([]); this.collapsed = new Set(); this.order = []; this.message = ""; this.drafts = new Map(); this.handle = cx.focus_handle(); this.allHandle = cx.focus_handle(); this.commitHandle = cx.focus_handle(); this.prefilled = new Map(); this.pending = 0; this.seenGit = shared("git.changed") ?? null; this.seenStage = shared("git.stage") ?? null; this.scroll = ScrollHandle.new(); this.cursor = null;
     // Keyboard: pane.go (cmd-h/j/k/l) or cmd-g (via tabbar, a shared timestamp) gives this view
     // the keyboard. keys.json "mod:changes-view" routes cmd-h/j/k/l here so leaving repaints at once.
     this.asked = shared("changes-view.focus") ?? 0;
@@ -140,19 +141,19 @@ export default class Changes extends View {
     if (next !== this.context?.key) {
       // Each folder keeps its own unsent commit message, so switching tabs doesn't lose it.
       if (this.context) this.drafts.set(this.context.key, this.message);
-      this.context = { key: next }; this.root = null; this.files = []; this.tree = tree([]); this.collapsed = new Set(); this.open = null;
+      this.context = { key: next }; this.root = null; this.gitFiles = []; this.ledger = ledger(); this.again = false; this.files = []; this.tree = tree([]); this.collapsed = new Set(); this.open = null;
       this.message = this.drafts.get(next) ?? ""; this.input.set_value(this.message); this.merging = false; this.error = null; this.note = null; this.info = null; this.watched = null; this.limited = false;
       this.loading = false;
     }
     // A load left behind in another folder (a slow git, a read that never ends) must not hold this one.
     if (!cwd || this.loading || this.busy) return;
-    const context = this.context;
+    const context = this.context, from = this.ledger.gen;
     this.loading = true;
     cx.spawn(async (cx) => {
       try {
         const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on });
         if (!this.current(context)) return;
-        if (top.code !== 0) { this.root = null; this.files = []; this.tree = tree([]); this.open = null; this.error = "Not a git repository"; return; }
+        if (top.code !== 0) { this.root = null; this.gitFiles = []; this.show(); this.open = null; this.error = "Not a git repository"; return; }
         const root = top.stdout.trim(), git = (args) => exec("git", [...READ, ...args], { cwd: root, on });
         // Independent reads run together: the repo-wide ones (status, diff) dominate a big repo.
         const [status, head, headDiff] = await Promise.all([
@@ -195,6 +196,10 @@ export default class Changes extends View {
           if (path.code === 0) fromGit = { id: mergeHead.stdout.trim(), text: mergeMessage(await readTextFile(path.stdout.trim(), { on }).catch(() => null)) };
         }
         if (!this.current(context)) return;
+        // One of our writes was issued or finished while git was read: this answer may predate it.
+        const landed = land(this.ledger, from, Date.now());
+        if (!landed.apply) { this.again = true; return; }
+        this.ledger = landed.ledger;
         if (!merging) this.prefilled.delete(context.key);
         else if (fromGit) {
           this.prefilled.set(context.key, fromGit.id);
@@ -204,13 +209,16 @@ export default class Changes extends View {
         // terminal) to exactly the last commit's content: say so rather than let it vanish.
         const gone = this.files.filter(f => f.stage === "conflict" && !files.some(n => n.path === f.path)).map(f => f.path);
         if (gone.length) this.info = `${gone.join(", ")}: resolved · same as the last commit, so nothing to stage`;
-        this.root = root; this.on = on; this.hasHead = head.code === 0; this.merging = merging; this.files = files; this.tree = tree(files.filter(f => f.stage !== "conflict")); this.limited = entries.length > 1000; this.error = null;
+        this.root = root; this.on = on; this.hasHead = head.code === 0; this.merging = merging; this.gitFiles = files; this.show(); this.limited = entries.length > 1000; this.error = null;
         this.watch(root, cx);
-        if (this.open && !files.some((f) => f.path === this.open)) this.open = null;
+        if (this.open && !this.files.some((f) => f.path === this.open)) this.open = null;
       } catch (e) { if (this.current(context)) this.error = String(e); }
       finally { if (this.context === context) { this.loading = false; if (this.again) { this.again = false; this.refresh(cx); } } cx.notify(); }
     });
   }
+
+  // What the boxes show: git's last answer plus our writes it hasn't confirmed (optimistic.js).
+  show() { this.files = shown(this.gitFiles, this.ledger); this.tree = tree(this.files.filter(f => f.stage !== "conflict")); }
 
   // Tell the viewer (and any other copy) that git's index changed in this repo: it reloads the diff it shows.
   trace = makeTracer({ exec, readTextFile, writeTextFile }, "/tmp/herdr-stage-sidebar.log");
@@ -344,10 +352,12 @@ export default class Changes extends View {
     const root = this.root, on = this.on, context = this.context, args = stageArgs(paths, stage, this.hasHead);
     const before = this.writes; let done; this.writes = new Promise((r) => (done = r));
     this.note = null; this.info = null;
-    // Tick (or untick) the boxes now; the refresh after the write puts git's own answer in place.
-    this.files = ticked(this.files, paths, stage); this.tree = tree(this.files.filter(f => f.stage !== "conflict"));
     const t0 = Date.now(); let code = null, err = null;
+    // What the boxes showed when clicked, before this write's own tick.
     const seen = this.files.filter(f => paths.some(q => q === "." || f.path === q || f.path.startsWith(q + "/"))).slice(0, 10).map(f => `${f.xy} ${f.path}`);
+    // Tick (or untick) the boxes now: a prediction, shown until a refresh after the write confirms it.
+    const op = `s${++writeCount}`;
+    this.ledger = issue(this.ledger, { id: op, paths, stage, t: t0 }); this.show();
     this.pending++; cx.notify();
     cx.spawn(async (cx) => {
       try {
@@ -355,14 +365,25 @@ export default class Changes extends View {
         const r = await exec("git", args, { cwd: root, on }); code = r.code;
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
       } catch (e) { err = String(e); if (this.current(context)) this.note = `${stage ? "Stage" : "Unstage"} failed: ${String(e).replace(/^Error: /, "")}`; }
-      finally { this.trace({ who: "sidebar", action: stage ? "stage" : "unstage", paths: paths.slice(0, 40), npaths: paths.length, args: args.slice(0, 6), before: seen, code, err, ms: Date.now() - t0 }, root, on); done(); this.pending--; this.announce(root, on, { paths: paths.slice(0, 40) }); if (this.loading) this.again = true; else this.refresh(cx); cx.notify(); }
+      finally { this.trace({ who: "sidebar", action: stage ? "stage" : "unstage", paths: paths.slice(0, 40), npaths: paths.length, args: args.slice(0, 6), before: seen, code, err, ms: Date.now() - t0 }, root, on); done(); this.pending--;
+        // A failed write drops its tick at once; a good one waits for the refresh below to confirm it.
+        // (After a folder switch the ledger is a new one, and this only bumps its counter.)
+        this.ledger = settle(this.ledger, op, code === 0 && err === null); this.show();
+        this.announce(root, on, { paths: paths.slice(0, 40) }); if (this.loading) this.again = true; else this.refresh(cx); cx.notify(); }
     });
   }
 
   // The viewer is about to write (starting: tick its file now) or has written (finished: refresh).
   heard(starting, finished, cx) {
-    if (sameRepo(starting, this.root, this.on) && Array.isArray(starting.paths)) { this.files = ticked(this.files, starting.paths, Boolean(starting.stage)); this.tree = tree(this.files.filter(f => f.stage !== "conflict")); }
-    if (sameRepo(finished, this.root, this.on)) { if (this.loading) this.again = true; else this.refresh(cx); }
+    if (sameRepo(starting, this.root, this.on) && Array.isArray(starting.paths)) {
+      this.ledger = issue(this.ledger, { id: starting.op ?? starting.n, paths: starting.paths, stage: Boolean(starting.stage), from: "viewer", t: Date.now() }); this.show();
+    }
+    if (sameRepo(finished, this.root, this.on)) {
+      // Its tick holds until a refresh after this confirms it (or goes at once if the write failed);
+      // any other viewer write (a hunk, a side taken) still makes a refresh in flight stale.
+      this.ledger = finished.op ? settle(this.ledger, finished.op, finished.ok !== false) : bump(this.ledger); this.show();
+      if (this.loading) this.again = true; else this.refresh(cx);
+    }
     cx.notify();
   }
 

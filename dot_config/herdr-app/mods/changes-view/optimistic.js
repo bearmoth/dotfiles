@@ -2,16 +2,54 @@
 import { stageState, isConflict } from "./staging.js";
 
 // What the file list will look like once a stage or unstage lands, so the checkboxes can change the
-// moment they are clicked instead of after git and a whole-repo refresh. The refresh that follows
-// replaces this with git's own answer. `paths` are what the write is given: files, folders, or ".".
+// moment they are clicked instead of after git and a whole-repo refresh. `paths` are what the write
+// is given: files, folders, or ".". Predicts git add -A and restore --staged (rm --cached with no
+// HEAD, where everything staged is "A"). A file git would drop from the list leaves it.
 export function ticked(files, paths, stage) {
   const hit = (p) => paths.some((q) => q === "." || p === q || p.startsWith(q + "/"));
-  return files.map((f) => {
-    if (isConflict(f.xy) || !hit(f.path)) return f;
-    const [x, y] = f.xy;
+  const out = [];
+  for (const f of files) {
+    if (isConflict(f.xy) || !hit(f.path)) { out.push(f); continue; }
+    const [x, y] = f.xy, added = f.fresh || x === "?" || x === "A";
+    // Added in the index, deleted from the work tree: either write leaves nothing to list.
+    if (x === "A" && y === "D") continue;
     const xy = stage
-      ? (f.fresh || x === "?" ? "A " : x === " " ? "M " : x + " ")
-      : (f.fresh || x === "A" ? "??" : " " + (y === " " ? "M" : y));
-    return { ...f, xy, stage: stageState(xy) };
-  });
+      ? (y === "D" ? "D " : f.fresh || x === "?" ? "A " : x === " " ? y + " " : x + " ")
+      : (added ? "??" : x === " " ? f.xy : " " + (y === " " ? x : y));
+    out.push({ ...f, xy, stage: stageState(xy) });
+  }
+  return out;
 }
+
+// The ledger of our own writes that git hasn't confirmed yet, and a counter of writes.
+// Git is the source of truth: a tick is only a prediction, shown until a refresh that started
+// after its write finished has landed. Every write bumps the counter when it is issued and when it
+// finishes; a refresh records the counter when it starts and its answer is thrown away (and the
+// refresh run again) if it moved, because that answer may have read the index from either side of
+// the write. Ops: { id, paths, stage, from ("viewer" or the sidebar), t, done (counter or null) }.
+export const STALE_MS = 10000;
+export const ledger = () => ({ gen: 0, ops: [] });
+
+// A write is about to run: its boxes tick now.
+export const issue = (l, op) => ({ gen: l.gen + 1, ops: [...l.ops, { ...op, done: null }] });
+
+// A write finished. A failed one is dropped at once, so the boxes go back to git's last answer.
+export function settle(l, id, ok) {
+  const gen = l.gen + 1;
+  return { gen, ops: ok ? l.ops.map((o) => (o.id === id ? { ...o, done: gen } : o)) : l.ops.filter((o) => o.id !== id) };
+}
+
+// Something else wrote the index (a viewer hunk, a take-side): a refresh spanning it is stale too.
+export const bump = (l) => ({ ...l, gen: l.gen + 1 });
+
+// A refresh that started when the counter was `from` has git's answer. Apply it only if nothing was
+// written since. Applying drops the ops it confirms (finished before it started) and viewer ops that
+// never reported back (the viewer closed mid-write): the 10 s refresh is what clears those.
+export function land(l, from, now) {
+  if (l.gen !== from) return { apply: false, ledger: l };
+  const ops = l.ops.filter((o) => !(o.done !== null && o.done <= from) && !(o.from === "viewer" && o.done === null && now - o.t > STALE_MS));
+  return { apply: true, ledger: { ...l, ops } };
+}
+
+// What the boxes show: git's last answer with the unconfirmed writes laid on top, in click order.
+export const shown = (files, l) => l.ops.reduce((out, o) => ticked(out, o.paths, o.stage), files);

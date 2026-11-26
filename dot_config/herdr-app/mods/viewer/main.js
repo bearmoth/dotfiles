@@ -180,15 +180,16 @@ export default class Viewer extends View {
     if (!this.stage || this.staging) return;
     const id = this.id, stage = wantStage(this.stage), args = stageArgs([it.rel], stage, this.hasHead), resolving = this.stage === "conflict";
     this.staging = true; this.stageError = null;
-    const t0 = Date.now(), before = this.stage; let code = null, err = null;
-    if (!resolving) setShared("git.stage", signal({ root: it.root, on: it.on, paths: [it.rel], stage })); // the tree ticks now, not when git finishes
+    const t0 = Date.now(), before = this.stage, op = `v${this.vid}-${t0}`; let code = null, err = null;
+    // The tree ticks now, not when git finishes; the op id lets it match the "done" signal below.
+    if (!resolving) setShared("git.stage", signal({ root: it.root, on: it.on, paths: [it.rel], stage, op }));
     cx.spawn(async cx => {
       try {
         if (resolving && hasMarkers(await readTextFile(it.abs, { on: it.on }).catch(() => "") ?? "")) throw new Error("still has conflict markers");
         const r = await exec("git", args, { cwd: it.root, on: it.on }); code = r.code;
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
       } catch (e) { err = String(e); if (this.id === id) this.stageError = `${stage ? "Stage" : "Unstage"} failed: ${String(e).replace(/^Error: /, "")}`; }
-      finally { this.trace({ who: "viewer", action: stage ? "stage" : "unstage", paths: [it.rel], args, before, code, err, ms: Date.now() - t0 }, it.root, it.on); this.staging = false; if (this.id === id) { this.load(it, id, cx); this.announce(it); } cx.notify(); }
+      finally { this.trace({ who: "viewer", action: stage ? "stage" : "unstage", paths: [it.rel], args, before, code, err, ms: Date.now() - t0 }, it.root, it.on); this.staging = false; if (this.id === id) { this.load(it, id, cx); this.announce(it, { paths: [it.rel], op, ok: code === 0 && err === null }); } cx.notify(); }
     });
   }
 
