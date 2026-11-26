@@ -8,7 +8,7 @@ import { SECTION, countLines, diffRows, sectionAt, conflictLines, capLines, reso
 import { makeTracer } from "./stagelog.js";
 import { signal, decode, sameRepo, covers, gitError } from "./signals.js";
 import { extraWatch, watcher } from "./watch.js";
-import { loads } from "./pane.js";
+import { loads, clampScroll, overlayRows } from "./pane.js";
 import { stageState, wantStage, stageArgs, isConflict, hasMarkers } from "./staging.js";
 
 // A theme colour at a given alpha ("30" hex): works for #rrggbb and #rrggbbaa alike.
@@ -349,11 +349,9 @@ export default class Viewer extends View {
   blockButtons(it, t, size) {
     if (this.raw === null || it?.on || this.stage !== "conflict") return [];
     const h = rowHeight(size), top = this.scrollTop(h), view = this.dscroll.viewport_size().height || 4000, out = [];
-    for (let i = Math.max(0, Math.floor(top / h)); i < this.view.length && i * h - top < view; i++) {
+    for (const { i, y } of overlayRows(this.view.length, h, top, view)) {
       const label = this.view[i].label;
       if (label?.side !== "ours") continue;
-      const y = i * h - top;
-      if (y < h) continue; // under the pinned header
       const button = (id, text, choice) => div().id(`${id}-${label.block}`).px(6).rounded(4).border_1().border_color(t.border).bg(t.background).text_size(11).text_color(t.foreground).cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => this.useBlock(it, label.block, choice, cx)).child(text);
       out.push(h_flex().absolute().top(y).right(14).h(h).gap(6).items_center()
@@ -364,21 +362,15 @@ export default class Viewer extends View {
     return out;
   }
 
-  // The scroll offset, held to what the content can really scroll: a short file can't move, but the
-  // handle still counts wheel movement, and overlays drawn from it would drift off their rows.
-  scrollTop(h) {
-    const max = Math.max(0, (this.view?.length ?? 0) * h - (this.dscroll.viewport_size().height || 0));
-    return Math.min(Math.max(0, this.dscroll.offset().y), max);
-  }
+  // The scroll offset, held to what the content can really scroll (pane.js).
+  scrollTop(h) { return clampScroll(this.dscroll.offset().y, this.view?.length ?? 0, h, this.dscroll.viewport_size().height); }
 
   hunkButtons(it, t, size) {
     if (!this.rows || this.stage === "conflict" || !this.patches) return [];
     const h = rowHeight(size), top = this.scrollTop(h), view = this.dscroll.viewport_size().height || 4000, out = [];
-    for (let i = Math.max(0, Math.floor(top / h)); i < this.view.length && i * h - top < view; i++) {
+    for (const { i, y } of overlayRows(this.view.length, h, top, view)) {
       const row = this.view[i];
       if (row.kind !== "@" || row.hunk === undefined || !this.patches[row.staged ? "staged" : "unstaged"]?.hunks[row.hunk]) continue;
-      const y = i * h - top;
-      if (y < h) continue; // under the pinned header
       const button = (action, text, color) => div().id(`hunk-${action}-${row.staged}-${row.hunk}`).px(6).rounded(4).border_1().border_color(color ?? t.border).bg(t.background).text_size(11).text_color(color ?? t.foreground).cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => this.applyHunk(it, row, action, cx)).child(text);
       const confirming = this.confirm === `${row.staged}-${row.hunk}`;
