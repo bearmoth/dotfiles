@@ -50,6 +50,7 @@ export default class Viewer extends View {
     if (!checking()) cx.spawn(async cx => {
       for (;;) { if (await nextCommand() === "focus") this.takeKeys(); cx.notify(); }
     });
+    if (!checking()) this.trace.prune(); // stage log: drop what is past its window (temporary, stagelog.js)
   }
 
   // Give the keyboard to what's shown; if it's still loading, take it when it arrives.

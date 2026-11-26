@@ -112,6 +112,7 @@ export default class Changes extends View {
     cx.bind_keys([{ keystroke: "tab", action: "commitbox-next", context: "ChangesPanel" }, { keystroke: "shift-tab", action: "commitbox-prev", context: "ChangesPanel" }]);
     this.refresh(cx);
     cx.timer.every(10000, (cx) => this.refresh(cx));
+    if (!checking()) this.trace.prune(); // stage log: drop what is past its window (temporary, stagelog.js)
   }
 
   // The repo folder, plus its git dir when that is elsewhere (a linked worktree: watch.js).
