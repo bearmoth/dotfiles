@@ -6,7 +6,7 @@ import { v_flex, h_flex, Editor, EditorState, Scrollbar, v_virtual_list, Virtual
 import { props, shared, setShared, exec, readTextFile, writeTextFile, watchFolder, theme, settings, nextCommand, checking } from "herdr";
 import { SECTION, countLines, diffRows, sectionAt, conflictLines, capLines, resolveBlock, splitPatch, hunkPatch, splitRows, canSplit } from "./diff.js";
 import { makeTracer } from "./stagelog.js";
-import { signal, decode, sameRepo } from "./signals.js";
+import { signal, decode, sameRepo, covers, gitError } from "./signals.js";
 import { extraWatch, watcher } from "./watch.js";
 import { stageState, wantStage, stageArgs, isConflict, hasMarkers } from "./staging.js";
 
@@ -90,7 +90,15 @@ export default class Viewer extends View {
     const g = shared("git.changed") ?? null;
     if (g !== this.seenGit) {
       this.seenGit = g;
-      if (it && id === this.id && it.kind === "diff" && sameRepo(decode(g), it.root, it.on)) cx.timer.after(0, cx => { if (this.id === id) this.load(it, id, cx); });
+      const s = decode(g);
+      if (it && id === this.id && sameRepo(s, it.root, it.on)) {
+        // A write from the sidebar that reached this file and failed says so here too; one that works clears it.
+        if (covers(s.paths, it.rel)) {
+          if (s.error) this.stageError = this.heardError = s.error;
+          else if (this.stageError && this.stageError === this.heardError) this.stageError = this.heardError = null;
+        }
+        if (it.kind === "diff") cx.timer.after(0, cx => { if (this.id === id) this.load(it, id, cx); });
+      }
     }
     if (id === this.id) return;
     this.id = id; this.unwatch(); this.code?.release(); this.code = null; this.text = null; this.lines = null; this.setLines([]); this.msg = null; this.dline = 0; this.stage = null; this.stageError = null; this.raw = null;
@@ -192,7 +200,7 @@ export default class Viewer extends View {
     if (!this.stage || this.staging) return;
     const id = this.id, stage = wantStage(this.stage), args = stageArgs([it.rel], stage, this.hasHead), resolving = this.stage === "conflict";
     this.staging = true; this.stageError = null;
-    const t0 = Date.now(), before = this.stage, op = `v${this.vid}-${t0}`; let code = null, err = null;
+    const t0 = Date.now(), before = this.stage, op = `v${this.vid}-${t0}`; let code = null, err = null, failed = null;
     // The tree ticks now, not when git finishes; the op id lets it match the "done" signal below.
     if (!resolving) setShared("git.stage", signal({ root: it.root, on: it.on, paths: [it.rel], stage, op }));
     cx.spawn(async cx => {
@@ -200,8 +208,12 @@ export default class Viewer extends View {
         if (resolving && hasMarkers(await readTextFile(it.abs, { on: it.on }).catch(() => "") ?? "")) throw new Error("still has conflict markers");
         const r = await exec("git", args, { cwd: it.root, on: it.on }); code = r.code;
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
-      } catch (e) { err = String(e); if (this.id === id) this.stageError = `${stage ? "Stage" : "Unstage"} failed: ${String(e).replace(/^Error: /, "")}`; }
-      finally { this.trace({ who: "viewer", action: stage ? "stage" : "unstage", paths: [it.rel], args, before, code, err, ms: Date.now() - t0 }, it.root, it.on); this.staging = false; if (this.id === id) { this.load(it, id, cx); this.announce(it, { paths: [it.rel], op, ok: code === 0 && err === null }); } cx.notify(); }
+      } catch (e) { err = String(e); failed = `${stage ? "Stage" : "Unstage"} failed: ${gitError(e)}`; if (this.id === id) this.stageError = failed; }
+      finally { this.trace({ who: "viewer", action: stage ? "stage" : "unstage", paths: [it.rel], args, before, code, err, ms: Date.now() - t0 }, it.root, it.on); this.staging = false;
+        // Always tell the sidebar, after a failure or a switch to another file too: its tick must
+        // not outlive the write, and a failure shows there even when this pane has moved on.
+        this.announce(it, { paths: [it.rel], op, ok: err === null, error: failed });
+        if (this.id === id) this.load(it, id, cx); cx.notify(); }
     });
   }
 
@@ -233,13 +245,15 @@ export default class Viewer extends View {
     this.confirm = null;
     const flags = { stage: ["--cached"], unstage: ["--cached", "-R"], discard: ["-R"] }[action], id = this.id;
     this.staging = true; this.stageError = null;
-    const t0 = Date.now(); let code = null, err = null;
+    const t0 = Date.now(); let code = null, err = null, failed = null;
     cx.spawn(async cx => {
       try {
         const r = await exec("sh", ["-c", `printf %s "$1" | git apply ${flags.join(" ")} -`, "sh", patch], { cwd: it.root, on: it.on }); code = r.code;
-        if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim().split("\n").pop());
-      } catch (e) { err = String(e); if (this.id === id) { this.stageError = `${action[0].toUpperCase() + action.slice(1)} failed: ${String(e).replace(/^Error: /, "")} · reloaded`; this.load(it, id, cx); } }
-      finally { this.trace({ who: "viewer", action: `hunk-${action}`, paths: [it.rel], hunk: row.hunk, code, err, ms: Date.now() - t0 }, it.root, it.on); this.staging = false; if (this.id === id) { this.load(it, id, cx); this.announce(it); } cx.notify(); }
+        if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
+      } catch (e) { err = String(e); failed = `${action[0].toUpperCase() + action.slice(1)} failed: ${gitError(e)}`; if (this.id === id) this.stageError = `${failed} · reloaded`; }
+      finally { this.trace({ who: "viewer", action: `hunk-${action}`, paths: [it.rel], hunk: row.hunk, code, err, ms: Date.now() - t0 }, it.root, it.on); this.staging = false;
+        this.announce(it, { paths: [it.rel], error: failed }); // always: see toggleStage
+        if (this.id === id) this.load(it, id, cx); cx.notify(); }
     });
   }
 
@@ -248,12 +262,13 @@ export default class Viewer extends View {
   takeSide(it, side, cx) {
     const id = this.id;
     this.stageError = null;
+    let failed = null;
     cx.spawn(async cx => {
       try {
         const r = await exec("git", ["checkout", `--${side}`, "--", `:(literal)${it.rel}`], { cwd: it.root, on: it.on });
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
-      } catch (e) { if (this.id === id) this.stageError = `Take ${side} failed: ${String(e).replace(/^Error: /, "")}`; }
-      finally { if (this.id === id) { this.load(it, id, cx); this.announce(it); } cx.notify(); }
+      } catch (e) { failed = `Take ${side} failed: ${gitError(e)}`; if (this.id === id) this.stageError = failed; }
+      finally { this.announce(it, { paths: [it.rel], error: failed }); if (this.id === id) this.load(it, id, cx); cx.notify(); }
     });
   }
 

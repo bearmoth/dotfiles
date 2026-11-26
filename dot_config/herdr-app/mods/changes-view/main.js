@@ -4,7 +4,7 @@ import { openInViewer } from "./open.js";
 import { focusStops, nextStop, mergeMessage } from "./commitbox.js";
 import { ledger, issue, settle, bump, land, shown } from "./optimistic.js";
 import { makeTracer } from "./stagelog.js";
-import { signal, decode, sameRepo } from "./signals.js";
+import { signal, decode, sameRepo, gitError } from "./signals.js";
 import { extraWatch, watcher } from "./watch.js";
 import { stageState, combine, wantStage, stageArgs, stagedCount, hasMarkers, writePaths } from "./staging.js";
 // Stock Changes, but picking a file opens its diff in the tab's viewer pane (mods/viewer)
@@ -360,7 +360,7 @@ export default class Changes extends View {
     const root = this.root, on = this.on, context = this.context, args = stageArgs(paths, stage, this.hasHead);
     const before = this.writes; let done; this.writes = new Promise((r) => (done = r));
     this.note = null; this.info = null;
-    const t0 = Date.now(); let code = null, err = null;
+    const t0 = Date.now(); let code = null, err = null, failed = null;
     // What the boxes showed when clicked, before this write's own tick.
     const seen = this.files.filter(f => paths.some(q => q === "." || f.path === q || f.path.startsWith(q + "/"))).slice(0, 10).map(f => `${f.xy} ${f.path}`);
     // Tick (or untick) the boxes now: a prediction, shown until a refresh after the write confirms it.
@@ -372,12 +372,12 @@ export default class Changes extends View {
         await before;
         const r = await exec("git", args, { cwd: root, on }); code = r.code;
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
-      } catch (e) { err = String(e); if (this.current(context)) this.note = `${stage ? "Stage" : "Unstage"} failed: ${String(e).replace(/^Error: /, "")}`; }
+      } catch (e) { err = String(e); failed = `${stage ? "Stage" : "Unstage"} failed: ${gitError(e)}`; if (this.current(context)) this.note = failed; }
       finally { this.trace({ who: "sidebar", action: stage ? "stage" : "unstage", paths: paths.slice(0, 40), npaths: paths.length, args: args.slice(0, 6), before: seen, code, err, ms: Date.now() - t0 }, root, on); done(); this.pending--;
         // A failed write drops its tick at once; a good one waits for the refresh below to confirm it.
         // (After a folder switch the ledger is a new one, and this only bumps its counter.)
         this.ledger = settle(this.ledger, op, code === 0 && err === null); this.show();
-        this.announce(root, on, { paths: paths.slice(0, 40) }); this.refresh(cx); cx.notify(); }
+        this.announce(root, on, { paths: paths.slice(0, 40), error: failed }); this.refresh(cx); cx.notify(); }
     });
   }
 
@@ -390,6 +390,10 @@ export default class Changes extends View {
       // Its tick holds until a refresh after this confirms it (or goes at once if the write failed);
       // any other viewer write (a hunk, a side taken) still makes a refresh in flight stale.
       this.ledger = finished.op ? settle(this.ledger, finished.op, finished.ok !== false) : bump(this.ledger); this.show();
+      // A write that failed in the viewer shows here too (Phil may have moved on to another file);
+      // the next one that works clears it.
+      if (finished.error) this.note = this.heardNote = finished.paths?.length === 1 ? `${finished.paths[0]}: ${finished.error}` : finished.error;
+      else if (this.note && this.note === this.heardNote) this.note = this.heardNote = null;
       this.refresh(cx);
     }
     cx.notify();
