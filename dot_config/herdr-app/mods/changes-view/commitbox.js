@@ -1,18 +1,24 @@
 // Pure helpers for the commit area: no herdr imports, so `node --test mods/changes-view` covers them.
 
 // What Tab visits, top to bottom: the Stage all button, the file tree (one stop), the message box,
-// the Commit button. A control that isn't there (Stage all hidden) or can't act (Commit disabled)
-// is skipped, so Tab never lands on a button that does nothing.
-export function focusStops({ hasStageAll, canCommit }) {
-  return [...(hasStageAll ? ["all"] : []), "tree", "message", ...(canCommit ? ["commit"] : [])];
+// the Commit button. Stage all is skipped when it isn't shown. Commit is always a stop, even while
+// disabled: it flickers off during every refresh, and the order mustn't change under Phil's fingers.
+export function focusStops({ hasStageAll }) {
+  return [...(hasStageAll ? ["all"] : []), "tree", "message", "commit"];
 }
 
 // The stop after (dir 1) or before (dir -1) the current one, wrapping round. From a stop that has
-// just gone away (Commit became disabled while focused) it lands on the tree.
+// just gone away (Stage all hidden while focused) it lands on the tree.
 export function nextStop(stops, current, dir) {
   const i = stops.indexOf(current);
   if (i < 0) return "tree";
   return stops[(i + dir + stops.length) % stops.length];
+}
+
+// The message box's submit: Enter alone adds a line (the textarea does that); Cmd+Enter (the
+// submit event's `secondary`) commits.
+export function commitsOnSubmit(e) {
+  return Boolean(e?.secondary);
 }
 
 // git's own message for a merge in progress (.git/MERGE_MSG), cleaned the way `git commit` would
@@ -20,4 +26,73 @@ export function nextStop(stops, current, dir) {
 export function mergeMessage(raw) {
   if (!raw) return "";
   return raw.replace(/\r\n/g, "\n").split("\n").filter((l) => !l.startsWith("#")).join("\n").trim();
+}
+
+// What a refresh does to the message box around a merge. `fromGit` is git's message for a merge
+// not offered yet ({ text }, else null); `offered` is the text this folder's box was last filled
+// with. Returns the new `offered` and the box's new value (null: leave it alone).
+// - A new merge fills an empty box, never a draft.
+// - When the merge ends (aborted, or committed in a terminal) and the box still holds exactly the
+//   offered text, it's cleared, so the next ordinary commit doesn't go out as "Merge branch …".
+//   Text Phil has edited is his and stays.
+export function mergeBox({ merging, fromGit, offered, message }) {
+  const untouched = offered !== undefined && message.trim() === offered.trim();
+  const free = !message.trim() || untouched;
+  if (merging && !fromGit) return { offered, message: null };
+  if (merging && free && fromGit.text) return { offered: fromGit.text, message: fromGit.text };
+  return { offered: undefined, message: untouched ? "" : null };
+}
+
+// What Cmd+Enter (or Commit) does now: "commit", "wait" for the refresh in flight (its answer may
+// change what's staged; in a big repo refreshes take a second or two and come often), or "no".
+export function commitRequest({ message, staged, merging, conflicts, root, busy, loading, sameFolder }) {
+  if (!message.trim() || !root || busy || !(staged || merging) || conflicts || !sameFolder) return "no";
+  return loading ? "wait" : "commit";
+}
+
+// A refresh has finished and a commit was asked for while one ran. `state` is commitRequest's
+// answer now. Waits on while another refresh runs (a stage made meanwhile asks for one), and is
+// dropped if Phil has moved to another folder: it must never commit somewhere else. If what's
+// staged is no longer what Phil saw when he pressed Commit (a box ticked during the wait, a hunk
+// staged in the viewer, `git add` in a terminal), it is refused rather than commit a surprise.
+export function queuedCommit({ sameVisit, loading, state, stagedThen, stagedNow }) {
+  if (!sameVisit) return "drop";
+  if (loading) return "wait";
+  if (state !== "commit") return "refused";
+  return stagedThen === stagedNow ? "commit" : "changed";
+}
+
+// What's staged, to compare across a wait: each staged or part-staged file with its state.
+// (A hunk staged on a file that stays part-staged doesn't show here; that needs the index.)
+export function stagedSnapshot(files) {
+  return files.filter((f) => f.stage === "staged" || f.stage === "partial").map((f) => `${f.path}\t${f.stage}`).sort().join("\n");
+}
+
+// The note when a queued commit doesn't run (queuedCommit's outcome), with the real reason.
+// The inputs are commitRequest's. A dropped one is kept per folder and shown on return.
+export function notCommitted(outcome, { message, staged, merging, conflicts, root }) {
+  if (outcome === "drop") return "Not committed: you switched folders before it could run.";
+  if (outcome === "changed") return "Not committed: what's staged changed while it waited. Check it and commit again.";
+  if (outcome !== "refused") return null;
+  const why = !root ? "this folder is no longer a git repository"
+    : !message.trim() ? "the message is empty"
+    : conflicts ? `${conflicts} conflict${conflicts === 1 ? "" : "s"} to resolve first`
+    : !(staged || merging) ? "nothing is staged any more"
+    : "the changes moved while git was reading";
+  return `Not committed: ${why}.`;
+}
+
+// Which Tab stop holds the keyboard. Stage all that vanished while focused (everything got
+// committed) counts as the tree, so the tree's keys keep working; render moves the focus there.
+export function stopOf({ typing, all, commit, hasStageAll }) {
+  return typing ? "message" : all && hasStageAll ? "all" : commit ? "commit" : "tree";
+}
+
+// A failed commit as a one-line note. git can print several lines. A signing failure (1Password
+// locked, gpg) always ends in the same "fatal: failed to write commit object", so the signer's own
+// "error: …" line is the one that says what to do; otherwise the last line says what happened.
+export function failNote(e) {
+  const lines = String(e).replace(/^Error: /, "").split("\n").map((l) => l.trim()).filter(Boolean);
+  const said = lines.find((l) => /^error: \S/.test(l));
+  return `Commit failed: ${said ? said.slice("error: ".length) : lines[lines.length - 1] ?? "unknown error"}`;
 }
