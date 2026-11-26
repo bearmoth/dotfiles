@@ -1,16 +1,19 @@
 // node --test mods/changes-view  (pure helpers only; the mod itself runs inside herdr-app)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { focusStops, nextStop, mergeMessage } from "./commitbox.js";
+import { focusStops, nextStop, commitsOnSubmit, mergeMessage } from "./commitbox.js";
 
 test("focusStops: Stage all, tree, message, Commit, top to bottom", () => {
-  assert.deepEqual(focusStops({ hasStageAll: true, canCommit: true }), ["all", "tree", "message", "commit"]);
+  assert.deepEqual(focusStops({ hasStageAll: true }), ["all", "tree", "message", "commit"]);
 });
 
-test("focusStops: Stage all is left out when it isn't shown, Commit when it's disabled", () => {
-  assert.deepEqual(focusStops({ hasStageAll: false, canCommit: true }), ["tree", "message", "commit"]);
-  assert.deepEqual(focusStops({ hasStageAll: true, canCommit: false }), ["all", "tree", "message"]);
-  assert.deepEqual(focusStops({ hasStageAll: false, canCommit: false }), ["tree", "message"]);
+test("focusStops: Stage all is left out when it isn't shown", () => {
+  assert.deepEqual(focusStops({ hasStageAll: false }), ["tree", "message", "commit"]);
+});
+
+test("focusStops: Commit stays a stop whether or not it can act, so the order never shifts", () => {
+  // No canCommit input at all: a disabled Commit (mid-refresh, nothing staged) is still visited.
+  assert.deepEqual(focusStops({ hasStageAll: true, canCommit: false }), ["all", "tree", "message", "commit"]);
 });
 
 test("nextStop: Tab goes forward and wraps, Shift+Tab goes back and wraps", () => {
@@ -23,9 +26,18 @@ test("nextStop: Tab goes forward and wraps, Shift+Tab goes back and wraps", () =
   assert.equal(nextStop(s, "message", -1), "tree");
 });
 
-test("nextStop: from a stop that has gone away (Commit just disabled), land on the tree", () => {
-  assert.equal(nextStop(["all", "tree", "message"], "commit", 1), "tree");
-  assert.equal(nextStop(["all", "tree", "message"], "commit", -1), "tree");
+test("nextStop: from a stop that has gone away (Stage all just hidden), land on the tree", () => {
+  assert.equal(nextStop(["tree", "message", "commit"], "all", 1), "tree");
+  assert.equal(nextStop(["tree", "message", "commit"], "all", -1), "tree");
+});
+
+test("commitsOnSubmit: Cmd+Enter commits; Enter (and Shift+Enter) only add a line", () => {
+  assert.equal(commitsOnSubmit({ secondary: true }), true);
+  assert.equal(commitsOnSubmit({ secondary: true, shift: true }), true);
+  assert.equal(commitsOnSubmit({}), false);
+  assert.equal(commitsOnSubmit({ shift: true }), false);
+  assert.equal(commitsOnSubmit({ secondary: false }), false);
+  assert.equal(commitsOnSubmit(undefined), false);
 });
 
 test("mergeMessage: git's MERGE_MSG without its comment lines", () => {

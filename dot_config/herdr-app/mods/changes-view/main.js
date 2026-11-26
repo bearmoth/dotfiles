@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, ScrollHandle } from "gpui-base";
 import { openInViewer } from "./open.js";
-import { focusStops, nextStop, mergeMessage } from "./commitbox.js";
+import { focusStops, nextStop, commitsOnSubmit, mergeMessage } from "./commitbox.js";
 import { ticked } from "./optimistic.js";
 import { makeTracer } from "./stagelog.js";
 import { stageState, combine, wantStage, stageArgs, stagedCount, hasMarkers, writePaths } from "./staging.js";
@@ -103,7 +103,7 @@ export default class Changes extends View {
       this.message = this.input.value();
       if (hadMessage !== Boolean(this.message.trim())) cx.notify();
     });
-    this.input.on("submit", (e, cx) => { if (e?.secondary) this.commit(cx); });
+    this.input.on("submit", (e, cx) => { if (commitsOnSubmit(e)) this.commit(cx); });
     this.input.on("focus", (_e, cx) => { this.typing = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
     cx.bind_keys([{ keystroke: "tab", action: "commitbox-next", context: "ChangesPanel" }, { keystroke: "shift-tab", action: "commitbox-prev", context: "ChangesPanel" }]);
@@ -238,7 +238,7 @@ export default class Changes extends View {
   canCommit() { return Boolean(this.message.trim() && (stagedCount(this.files) || this.merging) && !this.conflictsUnder("").length && this.root && !this.busy && !this.loading); }
   // Tab (dir 1) and shift-tab (dir -1).
   cycle(dir, cx) {
-    const to = nextStop(focusStops({ hasStageAll: this.canStageAll(), canCommit: true }), this.stop(), dir);
+    const to = nextStop(focusStops({ hasStageAll: this.canStageAll() }), this.stop(), dir);
     if (to === "tree") this.take(); else if (to === "message") this.input.focus(); else if (to === "all") this.allHandle.focus(); else this.commitHandle.focus();
     // The buttons and the tree raise no focus event of their own, so redraw (ring, tree cursor) now.
     cx.notify();
