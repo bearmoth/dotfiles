@@ -18,7 +18,7 @@ export function diffRows(lines) {
     const kind = line[0];
     if (kind === "-") return { kind, staged, number: old++, text: untab(line.slice(1)) || " " };
     if (kind === "+") return { kind, staged, number: next++, text: untab(line.slice(1)) || " " };
-    if (kind === " ") { old++; return { kind, staged, number: next++, text: untab(line.slice(1)) || " " }; }
+    if (kind === " ") return { kind, staged, oldNumber: old++, number: next++, text: untab(line.slice(1)) || " " };
     // Conflict view (conflictLines): ours, theirs, base, marker; numbered by working-file line.
     // Marker lines take up a file line but show no number: they aren't content.
     if (kind === "!") { next++; return { kind, staged, text: untab(line.slice(1)) || " " }; }
@@ -114,4 +114,61 @@ export function splitPatch(text) {
 export function hunkPatch(patch, n) {
   const hunk = patch.hunks[n];
   return hunk && patch.header.length ? [...patch.header, ...hunk].join("\n") + "\n" : null;
+}
+
+// Side by side: only an ordinary diff splits. The conflict view (current / original / incoming)
+// has three versions, not two, so it stays inline.
+export function canSplit(rows) {
+  return !rows.some(r => r.kind === "<" || r.kind === ">" || r.kind === "|" || r.kind === "!");
+}
+
+// The inline rows as side-by-side rows, decided per section. A section that adds or deletes a
+// whole file (its hunks start at -0,0 or end at +0,0) passes through as inline rows: one side
+// would be empty, so it gets the full width. In every other section, section and hunk rows pass
+// through as the same objects (hunk buttons and the pinned header look for them), and each other
+// row is a pair: left is the old file, right the new. A run of removed lines pairs with the added
+// run after it, row by row; the longer run's extras face null, an empty cell. A context line shows
+// on both sides, each numbered in its own file.
+export function splitRows(rows) {
+  const out = [];
+  for (const section of sections(rows)) out.push(...(wholeFile(section) ? section : pairUp(section)));
+  return out;
+}
+
+// Side by side, or null when the diff should stay inline: a conflict view, or no section pairs.
+export function sideBySide(rows) {
+  if (!canSplit(rows)) return null;
+  const out = splitRows(rows);
+  return out.some(r => r.kind === "pair") ? out : null;
+}
+
+// Each section from its header to the next; rows before the first header form one of their own.
+function sections(rows) {
+  const out = [];
+  rows.forEach((r, i) => { if (r.kind === "#" || i === 0) out.push([]); out[out.length - 1].push(r); });
+  return out;
+}
+
+// A whole-file add or delete, read from its hunk headers: the old side is "-0,0" (nothing before)
+// or the new side is "+0,0" (nothing after). A pure insertion elsewhere (say -U0) still pairs.
+function wholeFile(section) {
+  const hunks = section.filter(r => r.kind === "@");
+  return hunks.length > 0 && (hunks.every(h => /^@@ -0,0 /.test(h.text)) || hunks.every(h => / \+0,0 @@/.test(h.text)));
+}
+
+function pairUp(rows) {
+  const out = [];
+  for (let i = 0; i < rows.length;) {
+    const row = rows[i];
+    if (row.kind === " ") { out.push({ kind: "pair", staged: row.staged, left: { kind: " ", number: row.oldNumber, text: row.text }, right: { kind: " ", number: row.number, text: row.text } }); i++; continue; }
+    if (row.kind !== "-" && row.kind !== "+") { out.push(row); i++; continue; }
+    const removed = [], added = [];
+    while (rows[i]?.kind === "-") removed.push(rows[i++]);
+    while (rows[i]?.kind === "+") added.push(rows[i++]);
+    for (let j = 0; j < Math.max(removed.length, added.length); j++) {
+      const left = removed[j], right = added[j];
+      out.push({ kind: "pair", staged: (left ?? right).staged, left: left ? { kind: "-", number: left.number, text: left.text } : null, right: right ? { kind: "+", number: right.number, text: right.text } : null });
+    }
+  }
+  return out;
 }

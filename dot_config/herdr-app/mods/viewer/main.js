@@ -4,8 +4,9 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { props, shared, exec, readTextFile, writeTextFile, watchFolder, theme, settings, nextCommand, checking } from "herdr";
-import { SECTION, countLines, diffRows, sectionAt, conflictLines, capLines, resolveBlock, splitPatch, hunkPatch } from "./diff.js";
+import { SECTION, countLines, diffRows, sectionAt, conflictLines, capLines, resolveBlock, splitPatch, hunkPatch, sideBySide } from "./diff.js";
 import { stageState, wantStage, stageArgs, isConflict, hasMarkers } from "./staging.js";
+import { clampShift, sideways, thumb, limits, drawShift } from "./hscroll.js";
 
 // A theme colour at a given alpha ("30" hex): works for #rrggbb and #rrggbbaa alike.
 const tint = (color, alpha) => /^#[0-9a-f]{6}$/i.test(color) ? color + alpha : /^#[0-9a-f]{8}$/i.test(color) ? color.slice(0, 7) + alpha : color;
@@ -31,12 +32,18 @@ function displayColumns(text) {
 
 // The diff was laid out for 11px text: 20px rows, 7px characters.
 const rowHeight = size => Math.ceil(size * 1.8), charWidth = size => size * 0.64;
+// Room past the longest line when scrolled to the end: the vertical scrollbar sits over the right edge.
+const SHIFT_PAD = 16;
 
 
 export default class Viewer extends View {
   init(_props, cx) {
     this.vid = props()?.vid ?? null; this.id = null; this.code = null; this.text = null;
     this.rows = []; this.lines = null; this.longest = 0; this.gutterChars = 4; this.msg = null;
+    // view: the rows drawn — rows (inline), or split (side by side) when the pane is wide enough.
+    this.split = null; this.view = []; this.paneWidth = 0;
+    // splitX: side by side's sideways offset (px), shared by both halves; splitMax: how far it can go.
+    this.splitX = 0; this.splitMax = 0; this.splitCols = { pair: 0, full: 0 };
     // Keyboard: focusable (mod.json), so cmd-h/l (pane.go) sends "focus". A file hands it to the
     // editor (a text cursor, arrow keys); a diff keeps it here and moves a line cursor (j/k, arrows).
     // Enter in Files/Changes opens with focus: true, and the content takes the keyboard once loaded.
@@ -56,13 +63,13 @@ export default class Viewer extends View {
 
   // Diff keys: j/k and arrows move the line cursor, page up/down a screen, home/end the ends.
   key(e, cx) {
-    if (this.item()?.kind !== "diff" || !this.rows.length) return;
+    if (this.item()?.kind !== "diff" || !this.view.length) return;
     const k = e.keystroke, page = Math.max(1, Math.floor((this.dscroll.viewport_size().height || 600) / rowHeight(settings().font_size)) - 1);
     const step = { j: 1, down: 1, k: -1, up: -1, pagedown: page, pageup: -page, home: -Infinity, end: Infinity }[k];
     if (step === undefined) return;
-    this.dline = Math.max(0, Math.min(this.rows.length - 1, this.dline + step));
+    this.dline = Math.max(0, Math.min(this.view.length - 1, this.dline + step));
     // Moving up brings the row to the top edge: keep one row clear for the pinned section header.
-    this.dscroll.scroll_to_item(step < 0 && sectionAt(this.rows, this.dline) ? Math.max(0, this.dline - 1) : this.dline);
+    this.dscroll.scroll_to_item(step < 0 && sectionAt(this.view, this.dline) ? Math.max(0, this.dline - 1) : this.dline);
     this.repaintAfterScroll(cx);
     cx.stop_propagation(); cx.notify();
   }
@@ -228,11 +235,48 @@ export default class Viewer extends View {
 
   setLines(lines) {
     this.rows = diffRows(lines);
-    this.longest = Math.max(0, ...this.rows.map(row => displayColumns(row.text)));
-    this.gutterChars = Math.max(4, String(Math.max(0, ...this.rows.map(row => row.number ?? 0))).length);
+    this.gutterChars = Math.max(4, String(Math.max(0, ...this.rows.map(row => Math.max(row.number ?? 0, row.oldNumber ?? 0)))).length);
+    // null when no section pairs up (say, only a new file): the inline view, full width.
+    this.split = sideBySide(this.rows);
+    this.view = this.rows;
+    // Widest text in columns, each row measured once: inline's (all rows), and in side by side the
+    // halves' (lines that were paired) and full-width rows' (kept as the same objects: a whole-file
+    // section, or notes like "\ No newline").
+    const kept = new Set(this.split ?? []), cols = { pair: 0, full: 0 };
+    let longest = 0;
+    for (const row of this.rows) {
+      const n = displayColumns(row.text);
+      longest = Math.max(longest, n);
+      if (!this.split || row.kind === "#" || row.kind === "@") continue;
+      const paired = (row.kind === "+" || row.kind === "-" || row.kind === " ") && !kept.has(row);
+      cols[paired ? "pair" : "full"] = Math.max(cols[paired ? "pair" : "full"], n);
+    }
+    this.longest = longest; this.splitCols = cols;
+    // Another file starts at the left edge; a reload of the same one keeps its place.
+    if (this.shiftFor !== this.id) { this.shiftFor = this.id; this.splitX = 0; }
   }
 
+  // Sideways wheel or trackpad over side by side moves both halves' text (sideways() decides what
+  // counts). Vertical scrolling is left to the list; a purely sideways event is kept from it.
+  scrollSideways(e, cx) {
+    const { dx, stop } = sideways(e, this.splitMax);
+    if (stop) cx.stop_propagation();
+    if (!dx) return;
+    const x = clampShift(this.splitX + dx, this.splitMax);
+    if (x !== this.splitX) { this.splitX = x; cx.notify(); }
+  }
+
+  // Side by side's code text: no … truncation; the cell clips and the text moves left by the offset.
+  shifted(text, x) { return h_flex().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().child(div().flex_none().ml(-x).child(text)); }
+
+  // Side by side when each half fits at least 48 columns of code with its number and sign (it fits
+  // the usual ~1000px viewer); else inline. Above that the halves share the pane and grow with it.
+  halfWidth(size) { return Math.ceil(48 * charWidth(size)) + this.gutter(size) + this.signWidth(size) + 20; }
+  pickView(size) { return this.split && this.paneWidth >= 2 * this.halfWidth(size) + 1 ? this.split : this.rows; }
+
   gutter(size) { return Math.ceil(this.gutterChars * charWidth(size)) + 2; }
+  // The -/+ column after the line number: a margin decoration, not part of the text.
+  signWidth(size) { return Math.ceil(charWidth(size)); }
 
   // One row; if building it throws, a red row says why rather than the whole list going blank.
   safeRow(row, t, size, cur) {
@@ -240,8 +284,21 @@ export default class Viewer extends View {
     catch (e) { return div().w_full().px(12).h(rowHeight(size)).flex_none().truncate().text_color(t.ansi1).child(`row error: ${String(e)}`); }
   }
 
-  diffRow({ kind, number, text, staged, conflict, label }, t, size, cur) {
+  diffRow({ kind, number, text, staged, conflict, label, left, right }, t, size, cur) {
     const height = rowHeight(size);
+    // Side by side: old file left, new file right. An unpaired line faces a faintly striped empty cell.
+    if (kind === "pair") {
+      const half = (cell) => {
+        if (!cell) return div().flex_1().min_w(0).h_full().overflow_hidden().whitespace_nowrap().bg(tint(t.foreground, "06")).text_color(tint(t.foreground, "1c")).child("╱".repeat(400));
+        const shade = { "+": t.ansi2, "-": t.ansi1 }[cell.kind];
+        return h_flex().flex_1().min_w(0).h_full().gap(10).items_center().when(Boolean(shade), (e) => e.bg(tint(shade, "48")))
+          .child(div().w(this.gutter(size)).flex_none().text_right().text_color(t.dim).child(cell.number === undefined ? "" : String(cell.number)))
+          .child(div().w(this.signWidth(size)).flex_none().text_color(cell.kind === "+" ? t.ansi2 : t.ansi1).child(cell.kind === " " ? "" : cell.kind))
+          .child(this.shifted(cell.text, this.shift?.pair ?? 0));
+      };
+      return h_flex().w_full().h(height).flex_none().when(cur, (e) => e.bg(t.selected))
+        .child(half(left)).child(div().w(1).h_full().flex_none().bg(t.border)).child(half(right));
+    }
     // A section header (Staged / Not staged / Conflicted); also drawn pinned at the top while its section scrolls.
     if (kind === "#") return div().w_full().px(12).h(height).flex_none().flex().items_center().bg(cur ? t.selected : t.raised).border_b(1).border_color(t.border)
       .text_color(text.startsWith("Conflicted") ? t.ansi1 : text.startsWith("Resolved") ? t.ansi2 : staged ? t.ansi2 : t.ansi3).child(text);
@@ -254,18 +311,23 @@ export default class Viewer extends View {
       // ======= the split (both colours), >>>>>>> theirs (magenta).
       const c = { ours: t.ansi4, base: t.dim, theirs: t.ansi5, end: t.ansi5 }[label?.side] ?? t.muted;
       const tag = { ours: "current", base: "original", end: "incoming" }[label?.side];
-      const row = h_flex().w_full().h(height).flex_none().gap(10).items_center().bg(cur ? t.selected : tint(c, "30"))
+      // Strong marker rows (like headers around the block) need near-white text; same-hue text vanishes into them.
+      const base = label?.side === "base";
+      const row = h_flex().w_full().h(height).flex_none().gap(10).items_center().bg(cur ? t.selected : tint(c, "b3"))
         .child(div().w(3).h_full().flex_none().bg(label?.side === "theirs" ? t.ansi4 : c))
-        .child(div().w(this.gutter(size) - 13).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
-        .child(div().flex_none().font_semibold().text_color(c).child(text))
-        .when(Boolean(tag), (e) => e.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(tag)));
+        .child(div().w(this.gutter(size) - 13).flex_none().text_right().text_color(base ? t.dim : tint(t.foreground, "b3")).child(number === undefined ? "" : String(number)))
+        .child(div().w(this.signWidth(size)).flex_none())
+        .child(div().flex_none().font_semibold().text_color(base ? c : t.foreground).child(text))
+        .when(Boolean(tag), (e) => e.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(base ? t.dim : tint(t.foreground, "cc")).child(tag)));
       return row;
     }
     const shade = { "+": t.ansi2, "-": t.ansi1 }[kind] ?? side ?? null;
-    return h_flex().w_full().h(height).flex_none().gap(10).when(Boolean(shade), (e) => e.bg(tint(shade, side ? "1c" : "18"))).when(kind === "|", (e) => e.text_color(t.dim).italic()).when(cur, (e) => e.bg(t.selected))
+    return h_flex().w_full().h(height).flex_none().gap(10).when(Boolean(shade), (e) => e.bg(tint(shade, side ? "4c" : "48"))).when(kind === "|", (e) => e.text_color(t.dim).italic()).when(cur, (e) => e.bg(t.selected))
       .when(Boolean(side), (e) => e.child(div().w(3).h_full().flex_none().bg(side)))
-      .child(div().w(this.gutter(size) - (side ? 13 : 0)).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
-      .child(div().flex_1().min_w(0).truncate().child(text));
+      .child(div().w(this.gutter(size) - (side ? 13 : 0)).flex_none().text_right().text_color(side && kind !== "|" ? tint(t.foreground, "b3") : t.dim).child(number === undefined ? "" : String(number)))
+      .child(div().w(this.signWidth(size)).flex_none().text_color(kind === "+" ? t.ansi2 : t.ansi1).child(kind === "+" || kind === "-" ? kind : ""))
+      // Inline, the whole diff scrolls sideways natively; a full-width row in side by side shifts with the halves.
+      .child(this.shift === null ? div().flex_1().min_w(0).truncate().child(text) : this.shifted(text, this.shift.full));
   }
 
   // Use … buttons for each conflict block whose <<<<<<< row is on screen. Drawn over the list
@@ -273,8 +335,8 @@ export default class Viewer extends View {
   blockButtons(it, t, size) {
     if (this.raw === null || it?.on || this.stage !== "conflict") return [];
     const h = rowHeight(size), top = this.dscroll.offset().y, view = this.dscroll.viewport_size().height || 4000, out = [];
-    for (let i = Math.max(0, Math.floor(top / h)); i < this.rows.length && i * h - top < view; i++) {
-      const label = this.rows[i].label;
+    for (let i = Math.max(0, Math.floor(top / h)); i < this.view.length && i * h - top < view; i++) {
+      const label = this.view[i].label;
       if (label?.side !== "ours") continue;
       const y = i * h - top;
       if (y < h) continue; // under the pinned header
@@ -291,8 +353,8 @@ export default class Viewer extends View {
   hunkButtons(it, t, size) {
     if (!this.rows || this.stage === "conflict" || !this.patches) return [];
     const h = rowHeight(size), top = this.dscroll.offset().y, view = this.dscroll.viewport_size().height || 4000, out = [];
-    for (let i = Math.max(0, Math.floor(top / h)); i < this.rows.length && i * h - top < view; i++) {
-      const row = this.rows[i];
+    for (let i = Math.max(0, Math.floor(top / h)); i < this.view.length && i * h - top < view; i++) {
+      const row = this.view[i];
       if (row.kind !== "@" || row.hunk === undefined || !this.patches[row.staged ? "staged" : "unstaged"]?.hunks[row.hunk]) continue;
       const y = i * h - top;
       if (y < h) continue; // under the pinned header
@@ -307,11 +369,23 @@ export default class Viewer extends View {
   }
 
   // The header of the section the top visible row is in.
-  stickyHeader(size) { return sectionAt(this.rows, Math.floor(this.dscroll.offset().y / rowHeight(size))); }
+  stickyHeader(size) { return sectionAt(this.view, Math.floor(this.dscroll.offset().y / rowHeight(size))); }
 
   render(cx) {
     this.sync(cx);
     const t = theme(), it = this.item(), font = settings(), size = font.font_size, focused = this.handle.is_focused();
+    this.view = this.pickView(size); this.dline = Math.min(this.dline, Math.max(0, this.view.length - 1));
+    const split = this.view !== this.rows;
+    // The sideways offset: back to the left edge when the layout flips, re-clamped every render so a
+    // resize or a font-size change never leaves it past the end.
+    if (split !== this.wasSplit) { this.wasSplit = split; this.splitX = 0; }
+    const fixed = this.gutter(size) + this.signWidth(size) + 20, cw = charWidth(size), halfCode = (this.paneWidth - 1) / 2 - fixed;
+    // Halves and full-width rows each stop at their own end; the larger limit bounds the offset.
+    const lim = split ? limits({ pair: { content: this.splitCols.pair * cw + SHIFT_PAD, visible: halfCode }, full: { content: this.splitCols.full * cw + SHIFT_PAD, visible: this.paneWidth - fixed } }) : null;
+    this.splitMax = lim?.max ?? 0;
+    this.splitX = clampShift(this.splitX, this.splitMax);
+    this.shift = lim && { pair: drawShift(this.splitX, lim.pair), full: drawShift(this.splitX, lim.full) };
+    const bar = lim && thumb(this.splitX, lim.max, lim.visible, this.paneWidth);
     const header = h_flex().h(30).flex_none().px(12).gap(6).items_center().border_b(1).border_color(t.border).text_size(12)
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(it ? it.rel : ""))
       .when(it?.kind === "diff" && this.stage === "conflict" && !this.ready, el => {
@@ -337,10 +411,17 @@ export default class Viewer extends View {
     if (!it) body = message("Nothing to show · open a file from Files or Changes");
     else if (this.msg) body = message(this.msg);
     else if (it.kind === "file") body = this.code ? Editor.new(this.code).font_family(font.font_family).text_size(size).flex_1().min_h(0) : message("Loading file…");
-    else body = !this.lines ? message("Loading changes…") : div().flex_1().min_h(0).relative().font_family(font.font_family ?? "JetBrains Mono").text_size(size)
+    else body = !this.lines ? message("Loading changes…") : div().id("viewer-body").flex_1().min_h(0).relative().font_family(font.font_family ?? "JetBrains Mono").text_size(size)
+      // The pane's width picks inline or side by side, live as it is resized.
+      // Sizes arrive in window px; widths here are in the px the script writes.
+      .on_size_change((sz, cx) => { const w = sz.width / (settings().zoom || 1); if (Math.abs(w - this.paneWidth) >= 1) { this.paneWidth = w; cx.notify(); } })
       .child(div().id("viewer-diff-x").size_full().overflow_x_scrollbar()
-        .child(div().w_full().min_w(Math.max(300, this.longest * charWidth(size) + this.gutter(size) + 20)).h_full().child(v_virtual_list("viewer-diff", this.rows.length, rowHeight(size), (i) => String(i),
-          (range) => this.rows.slice(range.start, range.end).map((row, j) => this.safeRow(row, t, size, focused && range.start + j === this.dline))).track_scroll(this.dscroll).size_full())))
+        .child(div().w_full().min_w(split ? 300 : Math.max(300, this.longest * charWidth(size) + this.gutter(size) + this.signWidth(size) + 30)).h_full().child(v_virtual_list("viewer-diff", this.view.length, rowHeight(size), (i) => String(i),
+          (range) => this.view.slice(range.start, range.end).map((row, j) => this.safeRow(row, t, size, focused && range.start + j === this.dline))).track_scroll(this.dscroll).size_full())))
+      // Side by side scrolls sideways through this layer: painted after the list, it hears the wheel
+      // first and lets it go on. The thumb along the bottom shows there's more and where you are.
+      .when(split, el => el.child(div().id("viewer-split-x").absolute().inset_0().on_scroll_wheel((e, cx) => this.scrollSideways(e, cx))))
+      .when(Boolean(bar), el => el.child(div().absolute().bottom(2).left(bar.left).w(bar.width).h(3).rounded(2).bg(tint(t.foreground, "50"))))
       .children(this.blockButtons(it, t, size))
       .children(this.hunkButtons(it, t, size))
       .when(this.stickyHeader(size), el => el.child(div().absolute().top_0().left_0().right_0().child(this.diffRow(this.stickyHeader(size), t, size, false))))
