@@ -23,6 +23,7 @@ against Phil's actual usage on 2026-07-28, not adopted wholesale.
 | `permissions.deny: EnterPlanMode, ExitPlanMode` | Plan mode unused; Phil moving off `opusplan`. Gotcha: with ExitPlanMode denied, manually toggling plan mode (shift+tab) has no approval flow — don't. |
 | `disableWorkflows: true` | Never used; explicit-opt-in multi-agent orchestration whose tool schema cost ~3K tokens/session dormant. Flip the boolean to restore. |
 | `disableArtifact: true` | Never used; ~1.5–2K tokens/session dormant. Flip to restore. |
+| `env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1"` | Code Mode (experimental, CLI only, v2.1.323+): Claude writes JavaScript that batches several tool calls into one step. Must live in user settings — project settings files ignore it. Not available in the Desktop Code tab, VS Code, cloud sessions, `-p` or the Agent SDK. First session asks "Yes, turn on Code Mode". Docs: https://code.claude.com/docs/en/code-mode.md. Flip to `"0"` or remove to disable. |
 
 ## Auditioned and rejected
 
