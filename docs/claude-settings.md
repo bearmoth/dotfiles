@@ -25,6 +25,16 @@ against Phil's actual usage on 2026-07-28, not adopted wholesale.
 | `env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1"` | Code Mode (experimental, CLI only, v2.1.323+): Claude writes JavaScript that batches several tool calls into one step. Must live in user settings — project settings files ignore it. Not available in the Desktop Code tab, VS Code, cloud sessions, `-p` or the Agent SDK. First session asks "Yes, turn on Code Mode". Docs: https://code.claude.com/docs/en/code-mode.md. Flip to `"0"` or remove to disable. |
 | `sandbox.enabled: true`, `sandbox.autoAllowBashIfSandboxed: true` | Adopted 2026-12-01. Bash runs inside the OS sandbox (Seatbelt on macOS: filesystem + network isolation), and sandboxed commands skip the permission prompt; anything that must escape the sandbox still asks. Gotcha: `/sandbox` writes to the *project-local* `<cwd>/.claude/settings.local.json` (git-ignored globally), so toggling it there only affects that one directory — manage it here instead. |
 
+| `workflowKeywordTriggerEnabled: true` | Adopted 2026-12-01: pins the "ultracode" keyword trigger on, so typing `ultracode` in a prompt opts that turn into the Workflow tool. This is already the default (`?? true` in the binary); setting it explicitly means a default change can't silently turn it off. It does **not** set `ultracode: true`, which would plan a workflow for every substantive task. |
+| `skipWorkflowUsageWarning: true` | Kept. Not in the public docs, but real: an `@internal` schema key, *"Whether the user has accepted the multi-agent workflow usage warning. Until set, auto permission mode prompts before running a workflow."* Claude Code writes it when you accept that prompt; managing it saves re-accepting per machine. |
+| `enabledPlugins: superpowers@claude-plugins-official: false` | Disabled 2026-12-01 and pinned to `false`, not just removed, so a `/plugin` re-enable gets reverted on the next apply. Why: its `brainstorming`/`writing-plans` skills commit spec and plan files under `docs/superpowers/` (not how Phil works), and it overlaps or conflicts with his own skills (`using-git-worktrees` vs `worktree-provisioning`; `brainstorming`/`writing-plans` vs `grilling`/`unpack-ask`/`plan-work`; `systematic-debugging` vs `diagnosing-bugs`; its TDD and review skills vs `tdd`/`review`). Its session-start "if there's a 1% chance, you MUST invoke a skill" injection also made skills fire unasked. A project's `.claude/settings*.json` can still turn it on for that project, because project scope beats user scope. |
+
+## Deliberately not adopted (yet)
+
+| Candidate | Why not |
+|---|---|
+| `env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "1"` | Off on purpose (2026-12-01). If it lands anywhere it goes in this `env` block, not fish: the settings `env` block is the documented route, and herdr-launched sessions may not inherit a fish login environment. The plan is for herdr to start a teams session when one is wanted (`claude --agent-teams` turns it on for one session), not to change every session's delegation. Claude Code's only pane backends are `tmux`/`iterm2`; elsewhere teammates are in-process. |
+
 ## Runtime-owned keys (preserved, not managed)
 
 `modify_settings.json` keeps these from the live file instead of overwriting them, because Claude Code writes them itself:

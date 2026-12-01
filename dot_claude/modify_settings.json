@@ -81,7 +81,7 @@ read -r -d '' MANAGED <<'JSON' || true
     "security-guidance@claude-plugins-official": true,
     "claude-code-setup@claude-plugins-official": true,
     "explanatory-output-style@claude-plugins-official": true,
-    "superpowers@claude-plugins-official": true
+    "superpowers@claude-plugins-official": false
   },
   "extraKnownMarketplaces": {
     "obsidian-skills": {
@@ -94,6 +94,7 @@ read -r -d '' MANAGED <<'JSON' || true
   "advisorModel": "opus",
   "tui": "fullscreen",
   "skipWorkflowUsageWarning": true,
+  "workflowKeywordTriggerEnabled": true,
   "skipAutoPermissionPrompt": true
 }
 JSON
