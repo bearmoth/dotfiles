@@ -272,10 +272,51 @@ Changes mod could silently hide the whole Not staged section.
     empty cell.
   - Section headers and `@@` rows stay full width and are the same row objects, so `sectionAt`,
     the sticky header and the hunk overlays still work.
+  - **A whole-file add or delete stays full width.** Phil asked for this, because one half would
+    be empty. It is decided per section, from the hunk headers: a section whose hunks start at
+    `-0,0` (nothing before) or end at `+0,0` (nothing after) passes through as its inline rows. Other sections still pair. So a file that
+    was added, staged and then edited shows its Staged section full width and its Not staged
+    section side by side. If no section pairs (only a new file, say), the whole diff is the inline
+    view (`sideBySide` returns null). An insertion elsewhere in a file still pairs, with or without context around it.
 - **Stage, Unstage and Discard stay at the right end of the full-width `@@` row** in both layouts.
   They act on the whole hunk, and the button is in the same place whichever layout is showing.
-- **Long lines are truncated with `…`** in side by side. Inline keeps its sideways scroll.
+- **Long lines scroll sideways, in sync, in side by side.** Phil couldn't review with `…`
+  truncation. The lead chose synced scrolling over wrapping. Wrapping would break the fixed row
+  height that the virtual list, `scrollTop`, the sticky header and the hunk and conflict overlays
+  all rely on (`y = i * rowHeight`).
+  - **One shared offset (`splitX`)** moves the code text of both halves together. Line numbers
+    and signs stay put. Each half's text cell clips, and its text is shifted left by the offset.
+    There's no `…` any more. Full-width rows inside a side-by-side view (a whole-file section)
+    shift with the halves.
+  - **Why not two native scroll areas:** gpui-kit's `ScrollHandle` can only be read (`offset()`).
+    It can't be set, so two native areas couldn't be kept in step. The viewer drives "a custom
+    viewport" from `on_scroll_wheel`, as the d.ts suggests.
+  - **Input:** a transparent layer over the list, painted after it so it hears the wheel first.
+    - It takes `delta.x` only when x is the larger axis. Trackpads report a little x on a vertical
+      swipe, and taking that would creep the text sideways. Shift+wheel on macOS arrives as x, so
+      it is covered too.
+    - A purely sideways event (no y) is stopped, so the vertical-only list can't turn it into a
+      vertical scroll. A diagonal goes on to the list, so its vertical part still scrolls. A plain
+      vertical event is never stopped.
+    - Shift+vertical wheel (Linux) is treated as sideways and stopped, so the list doesn't also
+      move down.
+    - When nothing overflows, nothing is taken or stopped, and Shift+wheel stays vertical.
+  - **Limits:** each kind of row has its own limit: the widest line minus the code width visible
+    there, plus a little room for the vertical scrollbar. One limit covers the halves and one covers
+    full-width rows. The shared offset is clamped to `[0, max]`, the larger of the two. Each kind is
+    drawn at `min(offset, its own limit)`. So in a mixed file, the short pairs stop at their end
+    while a long full-width line scrolls on, and the reverse too; neither scrolls into blank space.
+    The offset is re-clamped every render, which covers resizes and font-size changes. It goes
+    back to 0 when another file opens or the layout flips. A reload of the same file keeps it.
+  - **Indicator:** a thin, non-interactive thumb along the bottom of the body. Its width is the
+    visible share of the kind that set `max`, and its position is the offset. It isn't drawn
+    when nothing overflows.
+  - The math (`clampShift`, `maxShift`, `limits`, `drawShift`, `sideways`, `thumb`) is in
+    `hscroll.js`, pure and tested.
+  - **Inline is unchanged.** It keeps its native sideways scroll.
 
 ### Later, if needed
-- Synced sideways scrolling of both halves, in place of `…` truncation.
+- Left/right keys for the sideways offset (only the wheel and trackpad move it today).
+- A full axis lock: a mostly sideways diagonal swipe still moves the list vertically by its
+  small y. (A mostly vertical swipe no longer creeps the text sideways.)
 - The scroll position can shift when the layout flips, because the two views have different row counts.

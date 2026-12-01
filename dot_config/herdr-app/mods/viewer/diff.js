@@ -122,12 +122,41 @@ export function canSplit(rows) {
   return !rows.some(r => r.kind === "<" || r.kind === ">" || r.kind === "|" || r.kind === "!");
 }
 
-// The inline rows as side-by-side rows. Section and hunk rows pass through as the same objects
-// (hunk buttons and the pinned header look for them). Each other row is a pair: left is the old
-// file, right the new. A run of removed lines pairs with the added run after it, row by row; the
-// longer run's extras face null, an empty cell. A context line shows on both sides, each
-// numbered in its own file.
+// The inline rows as side-by-side rows, decided per section. A section that adds or deletes a
+// whole file (its hunks start at -0,0 or end at +0,0) passes through as inline rows: one side
+// would be empty, so it gets the full width. In every other section, section and hunk rows pass
+// through as the same objects (hunk buttons and the pinned header look for them), and each other
+// row is a pair: left is the old file, right the new. A run of removed lines pairs with the added
+// run after it, row by row; the longer run's extras face null, an empty cell. A context line shows
+// on both sides, each numbered in its own file.
 export function splitRows(rows) {
+  const out = [];
+  for (const section of sections(rows)) out.push(...(wholeFile(section) ? section : pairUp(section)));
+  return out;
+}
+
+// Side by side, or null when the diff should stay inline: a conflict view, or no section pairs.
+export function sideBySide(rows) {
+  if (!canSplit(rows)) return null;
+  const out = splitRows(rows);
+  return out.some(r => r.kind === "pair") ? out : null;
+}
+
+// Each section from its header to the next; rows before the first header form one of their own.
+function sections(rows) {
+  const out = [];
+  rows.forEach((r, i) => { if (r.kind === "#" || i === 0) out.push([]); out[out.length - 1].push(r); });
+  return out;
+}
+
+// A whole-file add or delete, read from its hunk headers: the old side is "-0,0" (nothing before)
+// or the new side is "+0,0" (nothing after). A pure insertion elsewhere (say -U0) still pairs.
+function wholeFile(section) {
+  const hunks = section.filter(r => r.kind === "@");
+  return hunks.length > 0 && (hunks.every(h => /^@@ -0,0 /.test(h.text)) || hunks.every(h => / \+0,0 @@/.test(h.text)));
+}
+
+function pairUp(rows) {
   const out = [];
   for (let i = 0; i < rows.length;) {
     const row = rows[i];
