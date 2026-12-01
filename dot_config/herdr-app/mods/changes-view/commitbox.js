@@ -43,22 +43,26 @@ export function mergeBox({ merging, fromGit, offered, message }) {
   return { offered: undefined, message: untouched ? "" : null };
 }
 
-// What Cmd+Enter (or Commit) does now: "commit", "wait" for the refresh in flight (its answer may
-// change what's staged; in a big repo refreshes take a second or two and come often), or "no".
+// What Cmd+Enter (or Commit) may do now: "no", or else it is queued (queuedCommit) and "commit" or
+// "wait" says whether anything still blocks it: a refresh in flight (its answer may change what's
+// staged; in a big repo refreshes take a second or two and come often) or a stage write running.
 export function commitRequest({ message, staged, merging, conflicts, root, busy, loading, writing, sameFolder }) {
   if (!message.trim() || !root || busy || !(staged || merging) || conflicts || !sameFolder) return "no";
   // `staged` counts ticks too: while a stage write runs (`writing`), git may not have made them.
   return loading || writing ? "wait" : "commit";
 }
 
-// A refresh has finished and a commit was asked for while one ran. `state` is commitRequest's
-// answer now. Waits on while another refresh or a stage write runs (each ends in a refresh), and is
-// dropped if Phil has moved to another folder: it must never commit somewhere else. If what's
-// staged is no longer what Phil saw when he pressed Commit (a box ticked during the wait, a hunk
-// staged in the viewer, `git add` in a terminal), it is refused rather than commit a surprise.
-export function queuedCommit({ sameVisit, loading, state, stagedThen, stagedNow }) {
+// A refresh has finished and a commit is queued: every Commit is, so it never runs on the boxes
+// alone (they may be behind git: a write from before a folder switch, a viewer hunk, a terminal).
+// `state` is commitRequest's answer now; `confirmed` says git's answer comes from a read that
+// started after the press. Waits on while a refresh or a stage write runs (each ends in a refresh),
+// and is dropped if Phil has moved to another folder: it must never commit somewhere else. If what
+// git has staged is not what Phil saw when he pressed Commit, it is refused rather than commit a
+// surprise; so is a commit no read could confirm ("unread").
+export function queuedCommit({ sameVisit, loading, state, confirmed, stagedThen, stagedNow }) {
   if (!sameVisit) return "drop";
   if (loading || state === "wait") return "wait";
+  if (!confirmed) return "unread";
   if (state !== "commit") return "refused";
   return stagedThen === stagedNow ? "commit" : "changed";
 }
@@ -74,6 +78,7 @@ export function stagedSnapshot(files) {
 export function notCommitted(outcome, { message, staged, merging, conflicts, root }) {
   if (outcome === "drop") return "Not committed: you switched folders before it could run.";
   if (outcome === "changed") return "Not committed: what's staged changed while it waited. Check it and commit again.";
+  if (outcome === "unread") return "Not committed: git couldn't be read to check what's staged. Try again.";
   if (outcome !== "refused") return null;
   const why = !root ? "this folder is no longer a git repository"
     : !message.trim() ? "the message is empty"
@@ -82,6 +87,10 @@ export function notCommitted(outcome, { message, staged, merging, conflicts, roo
     : "the changes moved while git was reading";
   return `Not committed: ${why}.`;
 }
+
+// A note that arrived during the wait (the stage that failed: index.lock) stays in front of the
+// not-committed one, so the reason isn't lost. commit() clears the note when it queues.
+export const withWhy = (earlier, note) => [earlier, note].filter(Boolean).join(" · ") || null;
 
 // Which Tab stop holds the keyboard. Stage all that vanished while focused (everything got
 // committed) counts as the tree, so the tree's keys keep working; render moves the focus there.

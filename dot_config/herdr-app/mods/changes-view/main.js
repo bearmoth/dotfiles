@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, ScrollHandle } from "gpui-base";
 import { openInViewer } from "./open.js";
-import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stagedSnapshot, notCommitted, stopOf, failNote } from "./commitbox.js";
+import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stagedSnapshot, notCommitted, withWhy, stopOf, failNote } from "./commitbox.js";
 import { ledger, issue, settle, bump, land, shown, hearAll, writing } from "./optimistic.js";
 import { makeTracer } from "./stagelog.js";
 import { signal, latest, since, gitError } from "./signals.js";
@@ -81,7 +81,7 @@ const byName = (a, b) => a[0].localeCompare(b[0]);
 let writeCount = 0;
 export default class Changes extends View {
   init(_props, cx) {
-    this.gitFiles = []; this.ledger = ledger(); this.files = []; this.tree = tree([]); this.collapsed = new Set(); this.order = []; this.message = ""; this.drafts = new Map(); this.handle = cx.focus_handle(); this.allHandle = cx.focus_handle(); this.commitHandle = cx.focus_handle(); this.prefilled = new Map(); this.offered = new Map(); this.missed = new Map(); this.pending = 0; this.src = `s${Math.random().toString(36).slice(2, 10)}`; this.seenGit = latest(shared("git.changed")); this.seenStage = latest(shared("git.stage")); this.scroll = ScrollHandle.new(); this.cursor = null;
+    this.gitFiles = []; this.ledger = ledger(); this.files = []; this.tree = tree([]); this.collapsed = new Set(); this.order = []; this.message = ""; this.drafts = new Map(); this.handle = cx.focus_handle(); this.allHandle = cx.focus_handle(); this.commitHandle = cx.focus_handle(); this.prefilled = new Map(); this.offered = new Map(); this.missed = new Map(); this.pending = 0; this.reads = 0; this.confirmed = 0; this.src = `s${Math.random().toString(36).slice(2, 10)}`; this.seenGit = latest(shared("git.changed")); this.seenStage = latest(shared("git.stage")); this.scroll = ScrollHandle.new(); this.cursor = null;
     // Keyboard: pane.go (cmd-h/j/k/l) or cmd-g (via tabbar, a shared timestamp) gives this view
     // the keyboard. keys.json "mod:changes-view" routes cmd-h/j/k/l here so leaving repaints at once.
     this.asked = shared("changes-view.focus") ?? 0;
@@ -149,7 +149,7 @@ export default class Changes extends View {
       if (this.context) this.drafts.set(this.context.key, this.message);
       this.context = { key: next }; this.root = null; this.gitFiles = []; this.ledger = ledger(); this.again = false; this.files = []; this.tree = tree([]); this.collapsed = new Set(); this.open = null;
       this.message = this.drafts.get(next) ?? ""; this.input.set_value(this.message); this.merging = false; this.error = null; this.note = null; this.info = null; this.unwatch(); this.limited = false;
-      this.loading = false;
+      this.loading = false; this.confirmed = 0;
     }
     // A load left behind in another folder (a slow git, a read that never ends) must not hold this one.
     // A commit ends with a refresh of its own.
@@ -157,13 +157,14 @@ export default class Changes extends View {
     // Asked again mid-refresh (the watch saw lazygit or an agent, a write finished): what changed may
     // have landed after this refresh read it, so run once more when it lands rather than drop it.
     if (this.loading) { this.again = true; return; }
-    const context = this.context, from = this.ledger.gen;
+    // Each read is numbered: a queued commit runs only on git's answer from a read begun after the press.
+    const context = this.context, from = this.ledger.gen, read = ++this.reads;
     this.loading = true;
     cx.spawn(async (cx) => {
       try {
         const top = await exec("git", ["rev-parse", "--show-toplevel", "--absolute-git-dir"], { cwd, on });
         if (!this.current(context)) return;
-        if (top.code !== 0) { this.root = null; this.gitFiles = []; this.show(); this.open = null; this.error = "Not a git repository"; return; }
+        if (top.code !== 0) { this.root = null; this.gitFiles = []; this.show(); this.open = null; this.error = "Not a git repository"; this.confirmed = read; return; }
         const [root, gitDir] = top.stdout.trim().split("\n"), git = (args) => exec("git", [...READ, ...args], { cwd: root, on });
         // Independent reads run together: the repo-wide ones (status, diff) dominate a big repo.
         const [status, head, headDiff] = await Promise.all([
@@ -222,7 +223,7 @@ export default class Changes extends View {
         // terminal) to exactly the last commit's content: say so rather than let it vanish.
         const gone = this.files.filter(f => f.stage === "conflict" && !files.some(n => n.path === f.path)).map(f => f.path);
         if (gone.length) this.info = `${gone.join(", ")}: resolved · same as the last commit, so nothing to stage`;
-        this.root = root; this.on = on; this.hasHead = head.code === 0; this.merging = merging; this.gitFiles = files; this.show(); this.limited = entries.length > 1000; this.error = null;
+        this.root = root; this.on = on; this.hasHead = head.code === 0; this.merging = merging; this.gitFiles = files; this.show(); this.limited = entries.length > 1000; this.error = null; this.confirmed = read;
         this.watch(root, gitDir, cx);
         if (this.open && !this.files.some((f) => f.path === this.open)) this.open = null;
       } catch (e) { if (this.current(context)) this.error = String(e); }
@@ -262,13 +263,15 @@ export default class Changes extends View {
   // Where the keyboard is: Stage all, the tree, the message box or the Commit button.
   stop() { return stopOf({ typing: this.typing, all: this.allHandle.is_focused(), commit: this.commitHandle.is_focused(), hasStageAll: this.canStageAll() }); }
   canStageAll() { return this.files.some(f => f.stage !== "conflict"); }
-  // "commit", "wait" (a refresh or a stage write is running: the commit is queued for git's answer) or "no".
+  // "no", or "commit" / "wait": either way Commit queues, "wait" while a refresh or a stage write runs.
   // A commit queued in this folder counts as busy, so a second Cmd+Enter doesn't queue another.
   // (One queued in a folder since left is dropped when this folder's refresh ends.)
   queuedHere() { return Boolean(this.queued) && this.queued.context === this.context; }
   commitInputs() {
     return { message: this.message, staged: stagedCount(this.files), merging: this.merging, conflicts: this.conflictsUnder("").length, root: this.root,
-      busy: this.busy || this.queuedHere(), loading: this.loading, writing: writing(this.ledger), sameFolder: this.context?.key === (key() ?? this.context?.key) };
+      busy: this.busy || this.queuedHere(), loading: this.loading,
+      // pending: our writes, in any folder (a switch starts a new ledger, but the write runs on).
+      writing: writing(this.ledger) || this.pending > 0, sameFolder: this.context?.key === (key() ?? this.context?.key) };
   }
   commitState() { return commitRequest(this.commitInputs()); }
   // Enabled during a refresh too: pressing it then queues the commit rather than doing nothing.
@@ -449,28 +452,35 @@ export default class Changes extends View {
   // Conflicted files are always left out.
   stageAll(cx) { if (this.files.some(f => f.stage !== "conflict")) this.stage(writePaths(this.files, ""), this.tree.stage !== "staged", cx, { all: true, state: this.tree.stage }); }
 
-  // Run a commit asked for during a refresh, once git's answer is in (called as each refresh ends).
+  // Run the queued commit once git's answer from after the press is in (called as each refresh ends).
   // One dropped because Phil switched folders leaves a note for that folder, shown when he's back.
   flushCommit(cx) {
     if (this.queued) {
       const asked = this.queued; this.queued = null;
       const inputs = this.commitInputs();
-      const next = queuedCommit({ sameVisit: asked.context === this.context, loading: this.loading, state: commitRequest(inputs), stagedThen: asked.staged, stagedNow: stagedSnapshot(this.files) });
+      const next = queuedCommit({ sameVisit: asked.context === this.context, loading: this.loading, state: commitRequest(inputs), confirmed: this.confirmed > asked.after, stagedThen: asked.staged, stagedNow: stagedSnapshot(this.files) });
       if (next === "wait") this.queued = asked;
-      else if (next === "commit") this.commit(cx);
+      else if (next === "commit") this.runCommit(cx);
       else if (next === "drop") this.missed.set(asked.context.key, notCommitted(next, inputs));
-      else this.note = notCommitted(next, inputs);
+      else this.note = withWhy(this.note, notCommitted(next, inputs)); // a stage that failed meanwhile keeps its reason
     }
     const missed = this.missed.get(this.context?.key);
     if (missed) { this.missed.delete(this.context.key); this.note = missed; }
   }
 
+  // Commit (button or Cmd+Enter). Always queued: the boxes may be behind git (a write from before a
+  // folder switch, a viewer hunk, a terminal), so it runs only once a read begun now still finds
+  // staged what Phil sees (flushCommit). A stage or refresh still running is waited for first.
+  // Known gap: a write nothing here has heard of that lands between that read and the commit.
   commit(cx) {
-    const state = this.commitState();
-    // A refresh or a stage write is running: commit once git's answer lands (flushCommit), not silently never.
-    // What's staged now is what Phil means to commit: a stage during the wait refuses it (flushCommit).
-    if (state === "wait") { this.queued = { context: this.context, staged: stagedSnapshot(this.files) }; this.note = null; cx.notify(); return; }
-    if (state !== "commit") return;
+    if (this.commitState() === "no") return;
+    this.queued = { context: this.context, staged: stagedSnapshot(this.files), after: this.reads }; this.note = null;
+    this.refresh(cx); // a read that starts now; one already running runs again when it lands
+    if (!this.loading) this.flushCommit(cx); // no read could start: refuse out loud, not wait silently
+    cx.notify();
+  }
+
+  runCommit(cx) {
     const root = this.root, on = this.on, context = this.context, message = this.message.trim();
     // No wait for a refresh in flight: the counter bumps at the commit's start and end throw away
     // any refresh that spans it (optimistic.js), and the refresh in finally brings git's answer.

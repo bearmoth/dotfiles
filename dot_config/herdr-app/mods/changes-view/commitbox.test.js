@@ -1,7 +1,7 @@
 // node --test mods/changes-view  (pure helpers only; the mod itself runs inside herdr-app)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stagedSnapshot, notCommitted, stopOf, failNote } from "./commitbox.js";
+import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stagedSnapshot, notCommitted, withWhy, stopOf, failNote } from "./commitbox.js";
 
 test("focusStops: Stage all, tree, message, Commit, top to bottom", () => {
   assert.deepEqual(focusStops({ hasStageAll: true }), ["all", "tree", "message", "commit"]);
@@ -133,9 +133,19 @@ test("commitRequest: no message, nothing staged, conflicts, no repo, busy or ano
   assert.equal(commitRequest({ ...ready, loading: true, staged: 0 }), "no");
 });
 
-// queuedCommit: a refresh just finished and a commit was asked for while it ran. stagedThen is
-// stagedSnapshot when Phil pressed Commit, stagedNow is the snapshot of git's latest answer.
-const same = { sameVisit: true, loading: false, state: "commit", stagedThen: "M \ta.js", stagedNow: "M \ta.js" };
+// queuedCommit: a refresh just finished and a commit is queued (every Commit is). stagedThen is
+// stagedSnapshot when Phil pressed Commit, stagedNow is the snapshot of git's latest answer, and
+// confirmed says that answer comes from a read that started after the press.
+const same = { sameVisit: true, loading: false, state: "commit", confirmed: true, stagedThen: "M \ta.js", stagedNow: "M \ta.js" };
+
+test("queuedCommit: git hasn't been read since the press: never commit on what the boxes showed", () => {
+  // The refresh that just ended started before the press (a write could have landed after it read).
+  assert.equal(queuedCommit({ ...same, confirmed: false, loading: true }), "wait");
+  // No read is running and none landed (git failed, or the root is still being looked up): say so.
+  assert.equal(queuedCommit({ ...same, confirmed: false }), "unread");
+  // Even when what's shown happens to match.
+  assert.equal(queuedCommit({ ...same, confirmed: false, stagedNow: same.stagedThen }), "unread");
+});
 
 test("queuedCommit: still loading (a stage asked for another refresh): keep waiting", () => {
   assert.equal(queuedCommit({ ...same, loading: true, state: "wait" }), "wait");
@@ -195,6 +205,19 @@ test("notCommitted: a merge with nothing staged isn't 'nothing staged'", () => {
 test("notCommitted: staged files changed, or Phil switched folders", () => {
   assert.equal(notCommitted("changed", ready), "Not committed: what's staged changed while it waited. Check it and commit again.");
   assert.equal(notCommitted("drop", ready), "Not committed: you switched folders before it could run.");
+});
+
+test("notCommitted: git couldn't be read after the press", () => {
+  assert.equal(notCommitted("unread", ready), "Not committed: git couldn't be read to check what's staged. Try again.");
+});
+
+// withWhy: a note from during the wait (a stage that failed: index.lock) is kept, not replaced.
+test("withWhy: keeps the reason that arrived during the wait in front of the not-committed note", () => {
+  const failed = "Stage failed: index.lock exists";
+  assert.equal(withWhy(failed, "Not committed: what's staged changed while it waited. Check it and commit again."),
+    "Stage failed: index.lock exists · Not committed: what's staged changed while it waited. Check it and commit again.");
+  assert.equal(withWhy(null, "Not committed: x."), "Not committed: x.");
+  assert.equal(withWhy(failed, null), failed);
 });
 
 test("notCommitted: a commit that runs, or still waits, has no note", () => {
