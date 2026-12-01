@@ -345,8 +345,17 @@ then hand-tested by Phil on the combined branch (lazygit, an agent's worktree, a
 - **The commit box:**
   - Enter adds a line; Cmd+Enter commits, from the message box only (Phil: leave it there);
   - mid-merge it is prefilled from `MERGE_MSG` and cleared when the merge is aborted;
-  - Commit pressed while staging is still running waits ("Committing…") and then commits, unless
-    what is staged changed meanwhile, or Phil moved to another folder: then it doesn't;
+  - **Commit never runs on the boxes alone.** Every press is queued ("Committing…") and starts a
+    fresh git read. It commits only once a read begun after the press has landed, no stage write is
+    still running (the sidebar's in any folder, or a viewer file stage), and git has staged exactly
+    what Phil saw. Otherwise it refuses with the reason: what's staged changed, git couldn't be read,
+    or Phil moved to another folder. A stage that failed meanwhile keeps its own note (a held
+    `index.lock`) in front of the refusal. (Two PR #100 reviews found a commit could run on ticks
+    git hadn't made: after a failed stage, during a viewer stage, after a folder switch mid-write.)
+  - Known limit: a write herdr hasn't heard of can still go in if it lands between that read and
+    `git commit`. Locally that is an instant (the folder watch forces another read for anything
+    sooner). It is wider for a remote folder (no watch) and for a viewer hunk stage (it sends no
+    start signal, so Commit can't wait for it);
   - a failed commit says why in one line (a locked 1Password names the signing failure), keeping
     the message and what's staged.
 - **Checkboxes in one column on the right** of the tree, aligned however deep a file is nested,
