@@ -106,7 +106,7 @@ test("mergeBox: a new merge replaces an earlier merge's untouched text, but not 
 });
 
 // commitRequest: what Cmd+Enter (or Commit) does right now.
-const ready = { message: "fix the thing", staged: 2, merging: false, conflicts: 0, root: "/r", busy: false, loading: false, sameFolder: true };
+const ready = { message: "fix the thing", staged: 2, merging: false, conflicts: 0, root: "/r", busy: false, loading: false, writing: false, sameFolder: true };
 
 test("commitRequest: everything in place commits now", () => {
   assert.equal(commitRequest(ready), "commit");
@@ -115,6 +115,11 @@ test("commitRequest: everything in place commits now", () => {
 
 test("commitRequest: during a refresh it waits for git's answer instead of doing nothing", () => {
   assert.equal(commitRequest({ ...ready, loading: true }), "wait");
+});
+
+test("commitRequest: while a stage write is unfinished it waits: the count includes ticks git hasn't made", () => {
+  assert.equal(commitRequest({ ...ready, writing: true }), "wait");
+  assert.equal(commitRequest({ ...ready, writing: true, message: "" }), "no");
 });
 
 test("commitRequest: no message, nothing staged, conflicts, no repo, busy or another folder: no", () => {
@@ -134,6 +139,10 @@ const same = { sameVisit: true, loading: false, state: "commit", stagedThen: "M 
 
 test("queuedCommit: still loading (a stage asked for another refresh): keep waiting", () => {
   assert.equal(queuedCommit({ ...same, loading: true, state: "wait" }), "wait");
+});
+
+test("queuedCommit: a write still unfinished after the refresh (commitRequest says wait): keep waiting", () => {
+  assert.equal(queuedCommit({ ...same, state: "wait" }), "wait");
 });
 
 test("queuedCommit: git's answer still allows it and the staged files are what Phil saw: commit", () => {

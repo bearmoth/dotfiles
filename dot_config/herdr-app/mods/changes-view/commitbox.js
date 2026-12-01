@@ -45,19 +45,20 @@ export function mergeBox({ merging, fromGit, offered, message }) {
 
 // What Cmd+Enter (or Commit) does now: "commit", "wait" for the refresh in flight (its answer may
 // change what's staged; in a big repo refreshes take a second or two and come often), or "no".
-export function commitRequest({ message, staged, merging, conflicts, root, busy, loading, sameFolder }) {
+export function commitRequest({ message, staged, merging, conflicts, root, busy, loading, writing, sameFolder }) {
   if (!message.trim() || !root || busy || !(staged || merging) || conflicts || !sameFolder) return "no";
-  return loading ? "wait" : "commit";
+  // `staged` counts ticks too: while a stage write runs (`writing`), git may not have made them.
+  return loading || writing ? "wait" : "commit";
 }
 
 // A refresh has finished and a commit was asked for while one ran. `state` is commitRequest's
-// answer now. Waits on while another refresh runs (a stage made meanwhile asks for one), and is
+// answer now. Waits on while another refresh or a stage write runs (each ends in a refresh), and is
 // dropped if Phil has moved to another folder: it must never commit somewhere else. If what's
 // staged is no longer what Phil saw when he pressed Commit (a box ticked during the wait, a hunk
 // staged in the viewer, `git add` in a terminal), it is refused rather than commit a surprise.
 export function queuedCommit({ sameVisit, loading, state, stagedThen, stagedNow }) {
   if (!sameVisit) return "drop";
-  if (loading) return "wait";
+  if (loading || state === "wait") return "wait";
   if (state !== "commit") return "refused";
   return stagedThen === stagedNow ? "commit" : "changed";
 }

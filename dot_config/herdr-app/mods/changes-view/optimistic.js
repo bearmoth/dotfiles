@@ -41,6 +41,9 @@ export function settle(l, id, ok) {
   return { gen, ops: ok ? l.ops.map((o) => (o.id === id ? { ...o, done: gen } : o)) : l.ops.filter((o) => o.id !== id) };
 }
 
+// A write still running (ours or the viewer's): its tick is a prediction, so nothing may commit on it.
+export const writing = (l) => l.ops.some((o) => o.done === null);
+
 // Something else wrote the index (a viewer hunk, a take-side): a refresh spanning it is stale too.
 export const bump = (l) => ({ ...l, gen: l.gen + 1 });
 

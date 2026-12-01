@@ -2,7 +2,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, ScrollHandle } from "gpui-base";
 import { openInViewer } from "./open.js";
 import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stagedSnapshot, notCommitted, stopOf, failNote } from "./commitbox.js";
-import { ledger, issue, settle, bump, land, shown, hearAll } from "./optimistic.js";
+import { ledger, issue, settle, bump, land, shown, hearAll, writing } from "./optimistic.js";
 import { makeTracer } from "./stagelog.js";
 import { signal, latest, since, gitError } from "./signals.js";
 import { extraWatch, watcher, ignorable } from "./watch.js";
@@ -236,8 +236,9 @@ export default class Changes extends View {
     this.trace.saw(this.files, { pending: this.ledger.ops.map((o) => o.id) }); // stage log: the boxes as drawn
   }
 
-  // Tell the viewer (and any other copy) that git's index changed in this repo: it reloads the diff it shows.
+  // The stage log (stagelog.js): dotfiles#99 removes it.
   trace = makeTracer({ exec, readTextFile, writeTextFile }, "/tmp/herdr-stage-sidebar.log");
+  // Tell the viewer (and any other copy) that git's index changed in this repo: it reloads the diff it shows.
   // Appended to the recent signals (signals.js), so it can't wipe out one this copy hasn't heard yet.
   announce(root, on, body = {}) { setShared("git.changed", signal(shared("git.changed"), { ...body, root, on, src: this.src })); }
 
@@ -261,13 +262,13 @@ export default class Changes extends View {
   // Where the keyboard is: Stage all, the tree, the message box or the Commit button.
   stop() { return stopOf({ typing: this.typing, all: this.allHandle.is_focused(), commit: this.commitHandle.is_focused(), hasStageAll: this.canStageAll() }); }
   canStageAll() { return this.files.some(f => f.stage !== "conflict"); }
-  // "commit", "wait" (a refresh is running: the commit is queued for its answer) or "no".
+  // "commit", "wait" (a refresh or a stage write is running: the commit is queued for git's answer) or "no".
   // A commit queued in this folder counts as busy, so a second Cmd+Enter doesn't queue another.
   // (One queued in a folder since left is dropped when this folder's refresh ends.)
   queuedHere() { return Boolean(this.queued) && this.queued.context === this.context; }
   commitInputs() {
     return { message: this.message, staged: stagedCount(this.files), merging: this.merging, conflicts: this.conflictsUnder("").length, root: this.root,
-      busy: this.busy || this.queuedHere(), loading: this.loading, sameFolder: this.context?.key === (key() ?? this.context?.key) };
+      busy: this.busy || this.queuedHere(), loading: this.loading, writing: writing(this.ledger), sameFolder: this.context?.key === (key() ?? this.context?.key) };
   }
   commitState() { return commitRequest(this.commitInputs()); }
   // Enabled during a refresh too: pressing it then queues the commit rather than doing nothing.
@@ -466,7 +467,7 @@ export default class Changes extends View {
 
   commit(cx) {
     const state = this.commitState();
-    // A refresh is running: commit once it lands (flushCommit), not silently never.
+    // A refresh or a stage write is running: commit once git's answer lands (flushCommit), not silently never.
     // What's staged now is what Phil means to commit: a stage during the wait refuses it (flushCommit).
     if (state === "wait") { this.queued = { context: this.context, staged: stagedSnapshot(this.files) }; this.note = null; cx.notify(); return; }
     if (state !== "commit") return;

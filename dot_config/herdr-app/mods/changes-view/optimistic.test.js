@@ -1,7 +1,7 @@
 // node --test mods/changes-view  (pure helpers only)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ticked, ledger, issue, settle, bump, land, shown, STALE_MS } from "./optimistic.js";
+import { ticked, ledger, issue, settle, bump, land, shown, writing, STALE_MS } from "./optimistic.js";
 import { stageState } from "./staging.js";
 
 const f = (path, xy) => ({ path, xy, fresh: xy === "??", stage: stageState(xy) });
@@ -248,4 +248,16 @@ test("hearAll: starts are heard before ends, so a quick write's done never comes
 test("hearAll: nothing about this repo is null", () => {
   assert.equal(hearAll(ledger(), [sig({ root: "/x", paths: ["a"], stage: true })], [], "/r", null, 0), null);
   assert.equal(hearAll(ledger(), [], [], "/r", null, 0), null);
+});
+
+test("writing: true while any write (the sidebar's or the viewer's) hasn't finished, false once all have", () => {
+  let l = ledger();
+  assert.equal(writing(l), false);
+  l = issue(l, { id: "s1", paths: ["a.js"], stage: true, t: 0 });
+  l = issue(l, { id: "v1", from: "viewer", paths: ["b.js"], stage: true, t: 0 });
+  assert.equal(writing(l), true);
+  l = settle(l, "s1", true);
+  assert.equal(writing(l), true); // the viewer's is still running
+  l = settle(l, "v1", false); // a failed one is dropped
+  assert.equal(writing(l), false);
 });
