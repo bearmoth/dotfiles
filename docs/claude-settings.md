@@ -21,7 +21,6 @@ against Phil's actual usage on 2026-07-28, not adopted wholesale.
 |---|---|
 | `permissions.deny: AskUserQuestion` | The Q&A widget overlaps terminal output, making it unreadable; Phil's standing preference is plain questions in replies. Bare-name deny removes the tool from context entirely. |
 | `permissions.deny: EnterPlanMode, ExitPlanMode` | Plan mode unused; Phil moving off `opusplan`. Gotcha: with ExitPlanMode denied, manually toggling plan mode (shift+tab) has no approval flow — don't. |
-| `disableWorkflows: true` | Never used; explicit-opt-in multi-agent orchestration whose tool schema cost ~3K tokens/session dormant. Flip the boolean to restore. |
 | `disableArtifact: true` | Never used; ~1.5–2K tokens/session dormant. Flip to restore. |
 | `env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1"` | Code Mode (experimental, CLI only, v2.1.323+): Claude writes JavaScript that batches several tool calls into one step. Must live in user settings — project settings files ignore it. Not available in the Desktop Code tab, VS Code, cloud sessions, `-p` or the Agent SDK. First session asks "Yes, turn on Code Mode". Docs: https://code.claude.com/docs/en/code-mode.md. Flip to `"0"` or remove to disable. |
 
@@ -30,6 +29,7 @@ against Phil's actual usage on 2026-07-28, not adopted wholesale.
 | Candidate | Why not |
 |---|---|
 | `disableClaudeAiConnectors` | The Engagement PKB ingest machinery (weekly-ingest/triage) runs on claude.ai connectors (Slack, Atlassian, PagerDuty, Calendar); `true` in any scope wins globally, so it can't be re-enabled per-project. Slim instead by disconnecting unused connectors on claude.ai. Correct spelling matters: `disableClaudeConnectors` is silently ignored. |
+| `disableWorkflows: true` | Was adopted 2026-07-28 (never used; ~3K tokens/session dormant), reversed 2026-12-01: Phil wants workflows enabled. Key removed from the managed block; `skipWorkflowUsageWarning: true` stays. |
 | `disableBundledSkills` | ~1–1.2K tokens/session for the whole tier, with real automatic-trigger benefit (claude-api, dataviz, update-config). Cheapest thing in context; deny individual skills if one ever misbehaves. |
 | deny `SendMessage` | How a session continues a background agent it spawned. |
 | deny `ScheduleWakeup`, `CronCreate/Delete/List` | Machinery behind /loop and /schedule — possible future use. |
