@@ -82,9 +82,10 @@ export default class Viewer extends View {
   // pinned header matches what's on screen (one deferred frame, not polling).
   repaintAfterScroll(cx) { cx.timer.after(0, cx => cx.notify()); }
 
+  // The stage log (stagelog.js): dotfiles#99 removes it.
+  trace = makeTracer({ exec, readTextFile, writeTextFile }, "/tmp/herdr-stage-viewer.log");
   // Tell the other mods (the Changes sidebar) that git's index changed in this repo, so they refresh
   // now instead of waiting for the folder watch or a timer. We have just reloaded ourselves.
-  trace = makeTracer({ exec, readTextFile, writeTextFile }, "/tmp/herdr-stage-viewer.log");
   // Appended to the recent signals (signals.js), so it can't wipe out one not heard yet.
   announce(it, body = {}) { setShared("git.changed", signal(shared("git.changed"), { ...body, root: it.root, on: it.on, src: this.src })); }
 
