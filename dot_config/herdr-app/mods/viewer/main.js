@@ -7,8 +7,7 @@ import { props, shared, setShared, exec, readTextFile, writeTextFile, watchFolde
 import { SECTION, countLines, diffRows, sectionAt, conflictLines, capLines, resolveBlock, splitPatch, hunkPatch, splitRows, canSplit } from "./diff.js";
 import { makeTracer } from "./stagelog.js";
 import { signal, latest, since, sameRepo, covers, gitError } from "./signals.js";
-import { extraWatch, watcher, ignorable } from "./watch.js";
-import { loads, clampScroll, overlayRows } from "./pane.js";
+import { loads, clampScroll, overlayRows, watchItem } from "./pane.js";
 import { stageState, wantStage, stageArgs, isConflict, hasMarkers } from "./staging.js";
 
 // A theme colour at a given alpha ("30" hex): works for #rrggbb and #rrggbbaa alike.
@@ -110,27 +109,8 @@ export default class Viewer extends View {
     this.watch(it, id, cx);
   }
 
-  // Reload when anything under the item's folder changes (local folders only; others refresh
-  // when reopened). A diff also watches its git dir when that is elsewhere (a linked worktree), and
-  // skips batches that can't change it (agents' worktrees, objects, lock files: watch.js).
-  // Unchanged content is left alone, so the scroll position survives.
-  watch(it, id, cx) {
-    if (it.on) return;
-    const start = (path, gitDir) => {
-      const w = watcher(watchFolder, path);
-      this.watches.push(w);
-      // Watch reclaimed or folder gone: content stays as last loaded.
-      cx.spawn(async cx => { try { await w.run((batch) => { if (this.id === id && !ignorable(batch, path, gitDir)) this.load(it, id, cx); }); } catch {} });
-    };
-    if (it.kind !== "diff") return start(it.root, null);
-    cx.spawn(async () => {
-      const r = await exec("git", ["rev-parse", "--absolute-git-dir"], { cwd: it.root }).catch(() => null);
-      const gitDir = r?.code === 0 ? r.stdout.trim() : null, extra = extraWatch(it.root, gitDir);
-      if (this.id !== id) return;
-      start(it.root, gitDir);
-      if (extra) start(extra, gitDir);
-    });
-  }
+  // The item's folder watches (pane.js).
+  watch(it, id, cx) { this.watches = watchItem(cx, it, { exec, watchFolder }, () => this.id === id, (cx) => this.load(it, id, cx)); }
   // Stop watching the last item's folders (a new item, or none).
   unwatch() { for (const w of this.watches ?? []) w.stop(); this.watches = []; }
 
