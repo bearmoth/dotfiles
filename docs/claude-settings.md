@@ -21,7 +21,7 @@ against Phil's actual usage on 2026-07-28, not adopted wholesale.
 |---|---|
 | `permissions.deny: AskUserQuestion` | The Q&A widget overlaps terminal output, making it unreadable; Phil's standing preference is plain questions in replies. Bare-name deny removes the tool from context entirely. |
 | `permissions.deny: EnterPlanMode, ExitPlanMode` | Plan mode unused; Phil moving off `opusplan`. Gotcha: with ExitPlanMode denied, manually toggling plan mode (shift+tab) has no approval flow — don't. |
-| `disableArtifact: true` | Never used; ~1.5–2K tokens/session dormant. Flip to restore. |
+| `enableArtifact: false` | Never used; ~1.5–2K tokens/session dormant (unverified in docs). Artifacts are live web pages published to a private claude.ai URL; off means Claude writes local HTML instead. Renamed 2026-12-01 from the deprecated `disableArtifact: true`. Flip to `true` (or remove) to restore. |
 | `env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1"` | Code Mode (experimental, CLI only, v2.1.323+): Claude writes JavaScript that batches several tool calls into one step. Must live in user settings — project settings files ignore it. Not available in the Desktop Code tab, VS Code, cloud sessions, `-p` or the Agent SDK. First session asks "Yes, turn on Code Mode". Docs: https://code.claude.com/docs/en/code-mode.md. Flip to `"0"` or remove to disable. |
 
 ## Auditioned and rejected
