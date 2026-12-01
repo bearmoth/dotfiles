@@ -23,6 +23,18 @@ against Phil's actual usage on 2026-07-28, not adopted wholesale.
 | `permissions.deny: EnterPlanMode, ExitPlanMode` | Plan mode unused; Phil moving off `opusplan`. Gotcha: with ExitPlanMode denied, manually toggling plan mode (shift+tab) has no approval flow — don't. |
 | `enableArtifact: false` | Never used; ~1.5–2K tokens/session dormant (unverified in docs). Artifacts are live web pages published to a private claude.ai URL; off means Claude writes local HTML instead. Renamed 2026-12-01 from the deprecated `disableArtifact: true`. Flip to `true` (or remove) to restore. |
 | `env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1"` | Code Mode (experimental, CLI only, v2.1.323+): Claude writes JavaScript that batches several tool calls into one step. Must live in user settings — project settings files ignore it. Not available in the Desktop Code tab, VS Code, cloud sessions, `-p` or the Agent SDK. First session asks "Yes, turn on Code Mode". Docs: https://code.claude.com/docs/en/code-mode.md. Flip to `"0"` or remove to disable. |
+| `sandbox.enabled: true`, `sandbox.autoAllowBashIfSandboxed: true` | Adopted 2026-12-01. Bash runs inside the OS sandbox (Seatbelt on macOS: filesystem + network isolation), and sandboxed commands skip the permission prompt; anything that must escape the sandbox still asks. Gotcha: `/sandbox` writes to the *project-local* `<cwd>/.claude/settings.local.json` (git-ignored globally), so toggling it there only affects that one directory — manage it here instead. |
+
+## Runtime-owned keys (preserved, not managed)
+
+`modify_settings.json` keeps these from the live file instead of overwriting them, because Claude Code writes them itself:
+
+| Key | Written by |
+|---|---|
+| `model` | `/model` |
+| `autoCompactEnabled` | the `/config` auto-compact toggle |
+
+Key *order* also follows the live file (`order_like` in the script), so Claude Code's re-serialisation no longer shows up as `chezmoi diff` noise. Only real value changes produce a diff.
 
 ## Auditioned and rejected
 

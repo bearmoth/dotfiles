@@ -36,6 +36,10 @@ read -r -d '' MANAGED <<'JSON' || true
     ]
   },
   "enableArtifact": false,
+  "sandbox": {
+    "enabled": true,
+    "autoAllowBashIfSandboxed": true
+  },
   "hooks": {
     "SessionStart": [
       {
@@ -96,7 +100,9 @@ JSON
 
 # --- runtime-owned keys to preserve from the live file ----------------------
 # Extend PRESERVE if Claude Code turns out to persist other keys here.
-PRESERVE='["model"]'
+#   model              — written by /model
+#   autoCompactEnabled — written by the /config auto-compact toggle
+PRESERVE='["model","autoCompactEnabled"]'
 
 current="$(cat)"
 # A blank (missing file / first apply) or malformed live file self-heals to
@@ -108,10 +114,24 @@ elif ! printf '%s' "$current" | jq empty >/dev/null 2>&1; then
   current='{}'
 fi
 
+# Values come from MANAGED (+ PRESERVE); key ORDER follows the live file.
+# Claude Code re-serialises settings.json in its own order, so without this
+# every apply reshuffles keys and `chezmoi diff` shows noise with no semantic
+# change. order_like recursively orders an object's keys to match a reference
+# object; keys the reference lacks (new managed keys) go last. Values and
+# arrays are left exactly as computed.
 printf '%s' "$current" | jq \
   --argjson managed "$MANAGED" \
   --argjson preserve "$PRESERVE" '
+  def order_like($ref):
+    if type == "object" and ($ref | type) == "object" then
+      . as $o
+      | ([$ref | keys_unsorted[] | select(. as $k | $o | has($k))]
+         + [$o | keys_unsorted[] | select(. as $k | $ref | has($k) | not)])
+      | reduce .[] as $k ({}; . + {($k): ($o[$k] | order_like($ref[$k]))})
+    else . end;
   . as $cur
-  | $managed + reduce $preserve[] as $k ({};
-      if ($cur | has($k)) then . + {($k): $cur[$k]} else . end)
+  | ($managed + reduce $preserve[] as $k ({};
+      if ($cur | has($k)) then . + {($k): $cur[$k]} else . end))
+  | order_like($cur)
 '
