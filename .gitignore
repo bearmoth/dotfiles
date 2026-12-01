@@ -7,3 +7,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .venv/
+
+# Written by `herdr-app check` / `herdr-app types` next to each mod; generated, not source.
+dot_config/herdr-app/mods/*/gpui-kit.d.ts
+dot_config/herdr-app/mods/*/jsconfig.json

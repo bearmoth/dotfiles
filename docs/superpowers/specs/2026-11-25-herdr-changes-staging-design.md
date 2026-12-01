@@ -320,3 +320,60 @@ Changes mod could silently hide the whole Not staged section.
 - A full axis lock: a mostly sideways diagonal swipe still moves the list vertically by its
   small y. (A mostly vertical swipe no longer creeps the text sideways.)
 - The scroll position can shift when the layout flips, because the two views have different row counts.
+
+## Addendum (2026-12-01): staging you can trust, the commit box, the checkbox column
+
+Built by a small team of agents from Phil's hand-test reports, each piece reviewed independently,
+then hand-tested by Phil on the combined branch (lazygit, an agent's worktree, a held
+`index.lock`, quick clicks, nested folders, Commit during staging, a locked 1Password, merge abort).
+
+### Decided
+- **The sidebar never shows something git hasn't done.** Git is the source of truth. A tick on
+  click is a prediction laid over git's answer, kept only until git confirms or refuses it:
+  - every write bumps a counter, and a ledger (`optimistic.js`) matches each prediction to the
+    refresh that read git after that write. An older refresh can't undo a newer tick, and a
+    refused write puts the box back to git's answer, with the reason (a held `index.lock` is named);
+  - this fixed Phil's tick, untick, tick flicker (pinned by a repro test).
+- **Outside changes are seen at once.** lazygit, a terminal or an agent:
+  - the folder watch reloads both panes; in a main checkout it skips agents' worktree, object and
+    lock-file churn (`watch.js`, kept identical in both mods);
+  - a linked worktree (an agent's) keeps its index outside the folder, so its git dir gets a
+    second watch;
+  - the sidebar and the viewer tell each other about their own writes through the `git.changed`
+    and `git.stage` signals, scoped to one repo, kept as a short history so two in one frame are
+    both heard.
+- **The commit box:**
+  - Enter adds a line; Cmd+Enter commits, from the message box only (Phil: leave it there);
+  - mid-merge it is prefilled from `MERGE_MSG` and cleared when the merge is aborted;
+  - **Commit never runs on the boxes alone.** Every press is queued ("Committing…") and starts a
+    fresh git read. It commits only once a read begun after the press has landed, no stage write is
+    still running (the sidebar's in any folder, or a viewer file stage), and git has staged exactly
+    what Phil saw. Otherwise it refuses with the reason: what's staged changed, git couldn't be read,
+    or Phil moved to another folder. A stage that failed meanwhile keeps its own note (a held
+    `index.lock`) in front of the refusal. (Two PR #100 reviews found a commit could run on ticks
+    git hadn't made: after a failed stage, during a viewer stage, after a folder switch mid-write.)
+  - Known limit: a write herdr hasn't heard of can still go in if it lands between that read and
+    `git commit`. Locally that is an instant (the folder watch forces another read for anything
+    sooner). It is wider for a remote folder (no watch) and for a viewer hunk stage (it sends no
+    start signal, so Commit can't wait for it);
+  - a failed commit says why in one line (a locked 1Password names the signing failure), keeping
+    the message and what's staged.
+- **Checkboxes in one column on the right** of the tree, aligned however deep a file is nested,
+  instead of after each name. Long names cut with `…` before the box.
+- **The stage log is temporary.** It records the screen against git before and after each write,
+  in Phil's real repos, without changing the timing it measures. Removal: dotfiles#99.
+
+### Found in hand-testing
+- **A diff pane never watched its folder** when opened on screen, so lazygit's changes didn't
+  reach it. Its watch start-up waited for `git rev-parse` and then used the `cx` render had
+  handed over; herdr throws on a `cx` used after the call that gave it, and the spawned task
+  swallowed the error. Each step now uses the `cx` its own callback got (`watchItem` in
+  `pane.js`, tested with a fake `cx` that expires the way herdr's does). Neither `herdr-app
+  check` nor `herdr-app status` can catch this kind: check never opens a diff, and a swallowed
+  task error never reaches status.
+
+### Later, if needed
+- **One watcher per repo.** Every diff pane watches on its own, out of the 64 watches herdr shares
+  between all mods, and a pane whose watch is refused (pool full) stays deaf until reopened. The
+  sidebar could be the only watcher and broadcast outside changes on `git.changed`, which the
+  viewer already handles; a viewer showing a repo the sidebar isn't watching would need a fallback.

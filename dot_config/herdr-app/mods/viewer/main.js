@@ -3,8 +3,11 @@
 // it shows lives in shared "viewer.items"[vid], so the same pane can be pointed at a new file.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { props, shared, exec, readTextFile, writeTextFile, watchFolder, theme, settings, nextCommand, checking } from "herdr";
+import { props, shared, setShared, exec, readTextFile, writeTextFile, watchFolder, theme, settings, nextCommand, checking } from "herdr";
 import { SECTION, countLines, diffRows, sectionAt, conflictLines, capLines, resolveBlock, splitPatch, hunkPatch, sideBySide } from "./diff.js";
+import { makeTracer } from "./stagelog.js";
+import { signal, latest, since, sameRepo, covers, gitError } from "./signals.js";
+import { loads, clampScroll, overlayRows, watchItem } from "./pane.js";
 import { stageState, wantStage, stageArgs, isConflict, hasMarkers } from "./staging.js";
 import { clampShift, sideways, thumb, limits, drawShift } from "./hscroll.js";
 
@@ -47,10 +50,11 @@ export default class Viewer extends View {
     // Keyboard: focusable (mod.json), so cmd-h/l (pane.go) sends "focus". A file hands it to the
     // editor (a text cursor, arrow keys); a diff keeps it here and moves a line cursor (j/k, arrows).
     // Enter in Files/Changes opens with focus: true, and the content takes the keyboard once loaded.
-    this.handle = cx.focus_handle(); this.dscroll = VirtualListScrollHandle.new(); this.dline = 0; this.wantFocus = false;
+    this.handle = cx.focus_handle(); this.dscroll = VirtualListScrollHandle.new(); this.src = `v${Math.random().toString(36).slice(2, 10)}`; this.seenGit = latest(shared("git.changed")); this.dline = 0; this.wantFocus = false; this.loads = loads();
     if (!checking()) cx.spawn(async cx => {
       for (;;) { if (await nextCommand() === "focus") this.takeKeys(); cx.notify(); }
     });
+    if (!checking()) this.trace.prune(); // stage log: drop what is past its window (temporary, stagelog.js)
   }
 
   // Give the keyboard to what's shown; if it's still loading, take it when it arrives.
@@ -78,13 +82,32 @@ export default class Viewer extends View {
   // pinned header matches what's on screen (one deferred frame, not polling).
   repaintAfterScroll(cx) { cx.timer.after(0, cx => cx.notify()); }
 
+  // The stage log (stagelog.js): dotfiles#99 removes it.
+  trace = makeTracer({ exec, readTextFile, writeTextFile }, "/tmp/herdr-stage-viewer.log");
+  // Tell the other mods (the Changes sidebar) that git's index changed in this repo, so they refresh
+  // now instead of waiting for the folder watch or a timer. We have just reloaded ourselves.
+  // Appended to the recent signals (signals.js), so it can't wipe out one not heard yet.
+  announce(it, body = {}) { setShared("git.changed", signal(shared("git.changed"), { ...body, root: it.root, on: it.on, src: this.src })); }
+
   item() { return (shared("viewer.items") ?? {})[this.vid] ?? null; }
 
   // Called from render: (re)load when the item this pane should show changed.
   sync(cx) {
     const it = this.item(), id = it ? `${it.kind}|${it.on ?? ""}|${it.abs}|${it.n ?? 0}` : null;
+    // Another mod staged or committed in this repo: reload what is shown (unchanged content is left alone).
+    // Every signal since the last render, not just the newest (two can land in one frame).
+    const heard = since(shared("git.changed"), this.seenGit, this.src);
+    this.seenGit = heard.seen;
+    const mine = it && id === this.id ? heard.items.filter(s => sameRepo(s, it.root, it.on)) : [];
+    for (const s of mine) {
+      // A write from the sidebar that reached this file and failed says so here too; one that works
+      // clears any earlier failure shown here, this pane's own included.
+      if (!covers(s.paths, it.rel)) continue;
+      this.stageError = s.error || null;
+    }
+    if (mine.length && it.kind === "diff") cx.timer.after(0, cx => { if (this.id === id) this.load(it, id, cx); });
     if (id === this.id) return;
-    this.id = id; this.code?.release(); this.code = null; this.text = null; this.lines = null; this.setLines([]); this.msg = null; this.dline = 0; this.stage = null; this.stageError = null; this.raw = null;
+    this.id = id; this.unwatch(); this.code?.release(); this.code = null; this.text = null; this.lines = null; this.setLines([]); this.msg = null; this.dline = 0; this.stage = null; this.stageError = null; this.raw = null;
     if (!it) return;
     // Only a fresh open: the item is saved, and a restart must not take the keyboard.
     if (it.focus && Date.now() - (it.n ?? 0) < 3000) this.wantFocus = true;
@@ -92,22 +115,20 @@ export default class Viewer extends View {
     this.watch(it, id, cx);
   }
 
-  // Reload when anything under the item's folder changes (local folders only; others refresh
-  // when reopened). Unchanged content is left alone, so the scroll position survives.
-  watch(it, id, cx) {
-    if (it.on) return;
-    cx.spawn(async cx => {
-      try { while (this.id === id) { await watchFolder(it.root); if (this.id === id) this.load(it, id, cx); } }
-      catch { /* watch reclaimed or folder gone: content stays as last loaded */ }
-    });
-  }
+  // The item's folder watches (pane.js).
+  watch(it, id, cx) { this.watches = watchItem(cx, it, { exec, watchFolder }, () => this.id === id, (cx) => this.load(it, id, cx)); }
+  // Stop watching the last item's folders (a new item, or none).
+  unwatch() { for (const w of this.watches ?? []) w.stop(); this.watches = []; }
 
+  // A load that a later-started one has already overtaken is dropped (pane.js), so a read from
+  // before a write can't land last and leave the header checkbox stale.
   load(it, id, cx) {
+    const n = this.loads.start(), from = Date.now(); // from: when this load began (stage log)
     cx.spawn(async cx => {
       try {
         if (it.kind === "file") {
           const text = await readTextFile(it.abs, { on: it.on });
-          if (this.id !== id || text === this.text) return;
+          if (this.id !== id || !this.loads.use(n) || text === this.text) return;
           this.text = text; this.code?.release(); this.code = null; this.msg = null;
           if (text === null) { this.msg = "This file is no longer available"; return; }
           if (text.includes("\0")) { this.msg = "Binary file · no text preview"; return; }
@@ -117,12 +138,13 @@ export default class Viewer extends View {
             syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
         } else {
           const { lines, stage, hasHead, raw, patches } = await this.diffLines(it);
-          if (this.id !== id) return;
+          if (this.id !== id || !this.loads.use(n)) return;
           this.patches = patches ?? {}; this.stage = stage; this.hasHead = hasHead; this.raw = raw ?? null; this.ready = this.raw !== null && !hasMarkers(this.raw);
+          this.trace.saw([{ path: it.rel, stage }], { only: true, startedAt: from }); // stage log: the box as drawn
           if (this.lines && lines.join("\n") === this.lines.join("\n")) return;
           this.lines = lines; this.setLines(lines.map(l => l.length > 4000 ? l.slice(0, 4000) + "… (line truncated)" : l));
         }
-      } catch (e) { if (this.id === id) this.msg = `Cannot show this ${it.kind === "diff" ? "diff" : "file"} (binary, too large, or unreadable)`; }
+      } catch (e) { if (this.id === id && this.loads.use(n)) this.msg = `Cannot show this ${it.kind === "diff" ? "diff" : "file"} (binary, too large, or unreadable)`; }
       finally { if (this.id === id) { if (this.wantFocus) this.takeKeys(); cx.notify(); } }
     });
   }
@@ -172,13 +194,22 @@ export default class Viewer extends View {
     if (!this.stage || this.staging) return;
     const id = this.id, stage = wantStage(this.stage), args = stageArgs([it.rel], stage, this.hasHead), resolving = this.stage === "conflict";
     this.staging = true; this.stageError = null;
+    const t0 = Date.now(), before = this.stage, op = `v${this.vid}-${t0}`; let code = null, err = null, failed = null;
+    const log = this.trace.begin({ who: "viewer", action: stage ? "stage" : "unstage", op, paths: [it.rel], stage, args }, { cwd: it.root, on: it.on, screen: { files: { [it.rel]: before }, only: true } });
+    // The tree ticks now, not when git finishes; the op id lets it match the "done" signal below.
+    if (!resolving) setShared("git.stage", signal(shared("git.stage"), { root: it.root, on: it.on, paths: [it.rel], stage, op, src: this.src }));
     cx.spawn(async cx => {
       try {
         if (resolving && hasMarkers(await readTextFile(it.abs, { on: it.on }).catch(() => "") ?? "")) throw new Error("still has conflict markers");
-        const r = await exec("git", args, { cwd: it.root, on: it.on });
+        await log.before(); // git's answer for this file just before the write (stage log)
+        const r = await exec("git", args, { cwd: it.root, on: it.on }); code = r.code;
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
-      } catch (e) { if (this.id === id) this.stageError = `${stage ? "Stage" : "Unstage"} failed: ${String(e).replace(/^Error: /, "")}`; }
-      finally { this.staging = false; if (it.on && this.id === id) this.load(it, id, cx); cx.notify(); }
+      } catch (e) { err = String(e); failed = `${stage ? "Stage" : "Unstage"} failed: ${gitError(e)}`; if (this.id === id) this.stageError = failed; }
+      finally { log.end({ code, err }); this.staging = false;
+        // Always tell the sidebar, after a failure or a switch to another file too: its tick must
+        // not outlive the write, and a failure shows there even when this pane has moved on.
+        this.announce(it, { paths: [it.rel], op, ok: err === null, error: failed });
+        if (this.id === id) this.load(it, id, cx); cx.notify(); }
     });
   }
 
@@ -210,12 +241,17 @@ export default class Viewer extends View {
     this.confirm = null;
     const flags = { stage: ["--cached"], unstage: ["--cached", "-R"], discard: ["-R"] }[action], id = this.id;
     this.staging = true; this.stageError = null;
+    const t0 = Date.now(); let code = null, err = null, failed = null;
+    const log = this.trace.begin({ who: "viewer", action: `hunk-${action}`, op: `v${this.vid}-${t0}`, paths: [it.rel], hunk: row.hunk }, { cwd: it.root, on: it.on, screen: { files: { [it.rel]: this.stage }, only: true } });
     cx.spawn(async cx => {
       try {
-        const r = await exec("sh", ["-c", `printf %s "$1" | git apply ${flags.join(" ")} -`, "sh", patch], { cwd: it.root, on: it.on });
-        if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim().split("\n").pop());
-      } catch (e) { if (this.id === id) { this.stageError = `${action[0].toUpperCase() + action.slice(1)} failed: ${String(e).replace(/^Error: /, "")} · reloaded`; this.load(it, id, cx); } }
-      finally { this.staging = false; if (it.on && this.id === id) this.load(it, id, cx); cx.notify(); }
+        await log.before();
+        const r = await exec("sh", ["-c", `printf %s "$1" | git apply ${flags.join(" ")} -`, "sh", patch], { cwd: it.root, on: it.on }); code = r.code;
+        if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
+      } catch (e) { err = String(e); failed = `${action[0].toUpperCase() + action.slice(1)} failed: ${gitError(e)}`; if (this.id === id) this.stageError = `${failed} · reloaded`; }
+      finally { log.end({ code, err }); this.staging = false;
+        this.announce(it, { paths: [it.rel], error: failed }); // always: see toggleStage
+        if (this.id === id) this.load(it, id, cx); cx.notify(); }
     });
   }
 
@@ -224,12 +260,13 @@ export default class Viewer extends View {
   takeSide(it, side, cx) {
     const id = this.id;
     this.stageError = null;
+    let failed = null;
     cx.spawn(async cx => {
       try {
         const r = await exec("git", ["checkout", `--${side}`, "--", `:(literal)${it.rel}`], { cwd: it.root, on: it.on });
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
-      } catch (e) { if (this.id === id) this.stageError = `Take ${side} failed: ${String(e).replace(/^Error: /, "")}`; }
-      finally { if (it.on && this.id === id) this.load(it, id, cx); cx.notify(); }
+      } catch (e) { failed = `Take ${side} failed: ${gitError(e)}`; if (this.id === id) this.stageError = failed; }
+      finally { this.announce(it, { paths: [it.rel], error: failed }); if (this.id === id) this.load(it, id, cx); cx.notify(); }
     });
   }
 
@@ -334,12 +371,10 @@ export default class Viewer extends View {
   // (handlers can't be registered on virtual-list rows), lined up with their row.
   blockButtons(it, t, size) {
     if (this.raw === null || it?.on || this.stage !== "conflict") return [];
-    const h = rowHeight(size), top = this.dscroll.offset().y, view = this.dscroll.viewport_size().height || 4000, out = [];
-    for (let i = Math.max(0, Math.floor(top / h)); i < this.view.length && i * h - top < view; i++) {
+    const h = rowHeight(size), top = this.scrollTop(h), view = this.dscroll.viewport_size().height || 4000, out = [];
+    for (const { i, y } of overlayRows(this.view.length, h, top, view)) {
       const label = this.view[i].label;
       if (label?.side !== "ours") continue;
-      const y = i * h - top;
-      if (y < h) continue; // under the pinned header
       const button = (id, text, choice) => div().id(`${id}-${label.block}`).px(6).rounded(4).border_1().border_color(t.border).bg(t.background).text_size(11).text_color(t.foreground).cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => this.useBlock(it, label.block, choice, cx)).child(text);
       out.push(h_flex().absolute().top(y).right(14).h(h).gap(6).items_center()
@@ -350,14 +385,15 @@ export default class Viewer extends View {
     return out;
   }
 
+  // The scroll offset, held to what the content can really scroll (pane.js).
+  scrollTop(h) { return clampScroll(this.dscroll.offset().y, this.view?.length ?? 0, h, this.dscroll.viewport_size().height); }
+
   hunkButtons(it, t, size) {
     if (!this.rows || this.stage === "conflict" || !this.patches) return [];
-    const h = rowHeight(size), top = this.dscroll.offset().y, view = this.dscroll.viewport_size().height || 4000, out = [];
-    for (let i = Math.max(0, Math.floor(top / h)); i < this.view.length && i * h - top < view; i++) {
+    const h = rowHeight(size), top = this.scrollTop(h), view = this.dscroll.viewport_size().height || 4000, out = [];
+    for (const { i, y } of overlayRows(this.view.length, h, top, view)) {
       const row = this.view[i];
       if (row.kind !== "@" || row.hunk === undefined || !this.patches[row.staged ? "staged" : "unstaged"]?.hunks[row.hunk]) continue;
-      const y = i * h - top;
-      if (y < h) continue; // under the pinned header
       const button = (action, text, color) => div().id(`hunk-${action}-${row.staged}-${row.hunk}`).px(6).rounded(4).border_1().border_color(color ?? t.border).bg(t.background).text_size(11).text_color(color ?? t.foreground).cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => this.applyHunk(it, row, action, cx)).child(text);
       const confirming = this.confirm === `${row.staged}-${row.hunk}`;
@@ -369,7 +405,7 @@ export default class Viewer extends View {
   }
 
   // The header of the section the top visible row is in.
-  stickyHeader(size) { return sectionAt(this.view, Math.floor(this.dscroll.offset().y / rowHeight(size))); }
+  stickyHeader(size) { return sectionAt(this.view, Math.floor(this.scrollTop(rowHeight(size)) / rowHeight(size))); }
 
   render(cx) {
     this.sync(cx);

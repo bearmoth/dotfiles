@@ -1,0 +1,60 @@
+// Pure helpers for the viewer pane: no herdr imports, so `node --test mods/viewer` covers them.
+import { extraWatch, watcher, ignorable } from "./watch.js";
+
+// Loads of one item can finish in any order: the reload after a write, a git.changed signal and the
+// folder watch (which also wakes on index.lock mid-write) can all be running at once. Each load
+// takes a number as it starts; its result is used unless a later-started one has been used already.
+// (Not "unless a later one has started": a steady run of watch events would starve the pane.)
+export function loads() {
+  let started = 0, used = 0;
+  return {
+    start: () => ++started,
+    use(n) { if (n < used) return false; used = n; return true; },
+  };
+}
+
+// The scroll offset, held to what the content can really scroll: a short diff can't move, but the
+// handle still counts wheel movement, and overlays drawn from it would drift off their rows.
+// A viewport of 0 (not laid out yet) holds it to the content's height.
+export function clampScroll(offset, rows, rowHeight, viewport) {
+  const max = Math.max(0, rows * rowHeight - (viewport || 0));
+  return Math.min(Math.max(0, offset || 0), max);
+}
+
+// The rows a button overlay can be drawn on (handlers can't go on virtual-list rows): the ones on
+// screen, less any under the pinned section header (the top row's slot). y is the row's top.
+export function overlayRows(count, rowHeight, top, viewport) {
+  const out = [];
+  for (let i = Math.max(0, Math.floor(top / rowHeight)); i < count && i * rowHeight - top < viewport; i++) {
+    const y = i * rowHeight - top;
+    if (y >= rowHeight) out.push({ i, y });
+  }
+  return out;
+}
+
+// Reload when anything under the item's folder changes (local folders only; others refresh
+// when reopened). A diff also watches its git dir when that is elsewhere (a linked worktree), and
+// skips batches that can't change it (agents' worktrees, objects, lock files: watch.js).
+// herdr's exec and watchFolder are passed in. live() is false once the pane shows something else;
+// onChange(cx) reloads. Returns the watches, for stop().
+export function watchItem(cx, it, { exec, watchFolder }, live, onChange) {
+  const watches = [];
+  if (it.on) return watches;
+  // Each cx is the one its callback was handed: a cx kept past the call that gave it throws, and a
+  // diff only starts its watches after an await (from render, that left them never started).
+  const start = (cx, path, gitDir) => {
+    const w = watcher(watchFolder, path);
+    watches.push(w);
+    // Watch reclaimed or folder gone: content stays as last loaded.
+    cx.spawn(async cx => { try { await w.run((batch) => { if (live() && !ignorable(batch, path, gitDir)) onChange(cx); }); } catch {} });
+  };
+  if (it.kind !== "diff") { start(cx, it.root, null); return watches; }
+  cx.spawn(async (cx) => {
+    const r = await exec("git", ["rev-parse", "--absolute-git-dir"], { cwd: it.root }).catch(() => null);
+    const gitDir = r?.code === 0 ? r.stdout.trim() : null, extra = extraWatch(it.root, gitDir);
+    if (!live()) return;
+    start(cx, it.root, gitDir);
+    if (extra) start(cx, extra, gitDir);
+  });
+  return watches;
+}

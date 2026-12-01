@@ -1,0 +1,97 @@
+// node --test mods/viewer  (pure helpers only)
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { loads, clampScroll, overlayRows, watchItem } from "./pane.js";
+
+test("loads: one that finishes after a later one was used is thrown away", () => {
+  const l = loads();
+  const before = l.start(), after = l.start(); // e.g. the watch saw index.lock, then the write ended
+  assert.equal(l.use(after), true);
+  assert.equal(l.use(before), false); // read the index before the write: stale
+});
+
+test("loads: in order, every one is used (a run of watch events can't starve the pane)", () => {
+  const l = loads(), a = l.start(), b = l.start(), c = l.start();
+  assert.equal(l.use(a), true);
+  assert.equal(l.use(b), true);
+  assert.equal(l.use(c), true);
+});
+
+test("clampScroll: a diff shorter than the pane can't scroll, whatever the wheel counted", () => {
+  assert.equal(clampScroll(120, 5, 20, 600), 0);
+});
+
+test("clampScroll: a long diff keeps its offset, held to where the last row meets the bottom", () => {
+  assert.equal(clampScroll(500, 100, 20, 600), 500);
+  assert.equal(clampScroll(3000, 100, 20, 600), 1400);
+  assert.equal(clampScroll(-40, 100, 20, 600), 0);
+  assert.equal(clampScroll(3000, 100, 20, 0), 2000); // pane size not known yet
+});
+
+test("overlayRows: rows on screen, minus the one under the pinned section header", () => {
+  assert.deepEqual(overlayRows(10, 20, 0, 100).map((r) => r.i), [1, 2, 3, 4]);
+  assert.deepEqual(overlayRows(10, 20, 30, 100), [{ i: 3, y: 30 }, { i: 4, y: 50 }, { i: 5, y: 70 }, { i: 6, y: 90 }]);
+  assert.deepEqual(overlayRows(3, 20, 0, 1000).map((r) => r.i), [1, 2]);
+  assert.deepEqual(overlayRows(0, 20, 0, 100), []);
+});
+
+// herdr's rule for cx: usable only during the call that handed it over. A spawned task gets its own,
+// good for as long as the task runs. A task that throws is swallowed, as in herdr.
+function host() {
+  const make = () => {
+    let ok = true;
+    const cx = { spawn(fn) { if (!ok) throw new TypeError("cx is no longer valid"); Promise.resolve().then(() => fn(make().cx)).catch(() => {}); } };
+    return { cx, end: () => { ok = false; } };
+  };
+  return make();
+}
+const settle = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); };
+// A fake watchFolder: records each path, and fire(path, batch) ends that path's pending watch.
+function folders() {
+  const pending = new Map(), watched = [];
+  const watchFolder = (path) => {
+    watched.push(path);
+    let resolve; const p = new Promise((r) => { resolve = r; });
+    p.cancel = () => resolve([]); pending.set(path, resolve);
+    return p;
+  };
+  return { watchFolder, watched, fire: (path, batch) => pending.get(path)(batch) };
+}
+const linked = { kind: "diff", root: "/wt", rel: "a.txt" };
+const exec = async () => ({ code: 0, stdout: "/main/.git/worktrees/wt\n" });
+
+test("watchItem: a diff opened from render (its cx gone before git answers) still watches its folder and git dir", async () => {
+  const h = host(), f = folders();
+  watchItem(h.cx, linked, { exec, watchFolder: f.watchFolder }, () => true, () => {});
+  h.end(); // render returned
+  await settle();
+  assert.deepEqual(f.watched, ["/wt", "/main/.git/worktrees/wt"]);
+});
+
+test("watchItem: lazygit's git add (an index write) reloads with a usable cx", async () => {
+  const h = host(), f = folders(), reloads = [];
+  watchItem(h.cx, linked, { exec, watchFolder: f.watchFolder }, () => true, (cx) => { reloads.push(cx); cx.spawn(() => {}); });
+  h.end();
+  await settle();
+  f.fire("/main/.git/worktrees/wt", ["/main/.git/worktrees/wt/index.lock", "/main/.git/worktrees/wt/index"]);
+  await settle();
+  assert.equal(reloads.length, 1);
+});
+
+test("watchItem: nothing starts once the pane shows something else before git answers", async () => {
+  const h = host(), f = folders();
+  let live = true;
+  watchItem(h.cx, linked, { exec, watchFolder: f.watchFolder }, () => live, () => {});
+  live = false; h.end();
+  await settle();
+  assert.deepEqual(f.watched, []);
+});
+
+test("watchItem: a file item watches its folder at once; remote items aren't watched", async () => {
+  const h = host(), f = folders();
+  watchItem(h.cx, { kind: "file", root: "/r" }, { exec, watchFolder: f.watchFolder }, () => true, () => {});
+  assert.equal(watchItem(h.cx, { kind: "diff", root: "/r", on: "box" }, { exec, watchFolder: f.watchFolder }, () => true, () => {}).length, 0);
+  h.end();
+  await settle();
+  assert.deepEqual(f.watched, ["/r"]);
+});
