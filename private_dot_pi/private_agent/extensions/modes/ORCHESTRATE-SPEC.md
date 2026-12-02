@@ -5,7 +5,7 @@ Status: **implemented** (2026-02) in this extension (`index.ts`,
 (`~/.pi/agent/skills/orchestrating/`). Designed via grilling session; see
 `docs/adr/0001`–0004 for the decisions and their v1-pragmatism framing
 (0005–0006 record security-posture decisions extracted from this spec).
-Glossary terms (Workstream, Role, Brief, Dispatch) are in `CONTEXT.md`.
+Glossary terms (Workstream, Role, Brief, Dispatch) are in `GLOSSARY.md`.
 Deviations from the original design are marked *(as implemented)* below.
 
 ## Identity

@@ -4,7 +4,7 @@ Status: **designed**; implementation pending. This is the v2 design pass for
 [Orchestrate v1](./ORCHESTRATE-SPEC.md), capturing the decisions from the
 grilling session. v2 keeps v1's read-everything/write-nothing orchestrator and
 role-typed dispatch boundaries except where this spec explicitly adds
-control-plane workstream artifacts. Terms follow [CONTEXT.md](./CONTEXT.md);
+control-plane workstream artifacts. Terms follow [GLOSSARY.md](./GLOSSARY.md);
 the visual surfaces follow [DESIGN.md](./DESIGN.md). The v1 decisions remain
 in force: [ADR 0001](./docs/adr/0001-role-typed-dispatch.md) through [ADR
 0006](./docs/adr/0006-one-shot-protected-path-grant.md). The v2 control-plane
@@ -82,7 +82,7 @@ working on one unit cannot use another unit's worktree as an escape hatch.
 
 Artifacts are workstream scaffolding, not files to commit to a target repo.
 The exception is a document deliberately owned by the target repo, such as an
-ADR or a `CONTEXT.md` update, when the plan and brief explicitly call for it.
+ADR or a `GLOSSARY.md` update, when the plan and brief explicitly call for it.
 A plan or research note is not repo-owned merely because it discusses the
 repo.
 
