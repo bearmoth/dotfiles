@@ -550,3 +550,13 @@ test("the committed message is the box's own text at the press, trimmed, even if
   assert.equal(ui.c.input.value(), "");
   ui.done();
 });
+
+test("the press's read fails while the focus has moved to a folder not looked up yet: the reason is still that git couldn't be read", async () => {
+  const ui = await boot(two());
+  world.hold.add("top"); ui.press(); await settle(); // the read begun at the press, held at its first step
+  world.cwd = "/not-looked-up-yet"; world.fail.add("status");
+  world.hold.clear(); release("top"); await settle();
+  assert.equal(commits().length, 0);
+  assert.match(ui.c.note, /Not committed: git couldn't be read/);
+  ui.done({ readFailed: true });
+});

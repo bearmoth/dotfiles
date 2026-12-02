@@ -95,8 +95,8 @@ export function stagedSnapshot(files, merging = false) {
 export function notCommitted(outcome, { message, staged, merging, conflicts, root, lookingUp = false }) {
   if (outcome === "drop") return "Not committed: you switched folders before it could run.";
   if (outcome === "changed") return "Not committed: what's staged changed while it waited. Check it and commit again.";
-  if (outcome === "unread") return lookingUp ? "Not committed: the folder in focus is still being looked up. Try again in a moment."
-    : "Not committed: git couldn't be read to check what's staged. Try again.";
+  if (outcome === "unread" && lookingUp) return "Not committed: the folder in focus is still being looked up. Try again in a moment.";
+  if (outcome === "unread") return "Not committed: git couldn't be read to check what's staged. Try again.";
   if (outcome !== "refused") return null;
   const why = !root ? "this folder is no longer a git repository"
     : !message.trim() ? "the message is empty"
