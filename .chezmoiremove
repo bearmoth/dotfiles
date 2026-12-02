@@ -21,8 +21,8 @@
 
 # Retired herdr-app stage log (dotfiles#99): a temporary staging diagnostic in
 # the changes-view and viewer mods. chezmoi leaves a target behind when its
-# source goes, and a leftover stagelog.test.js would keep running in the live
-# mod folders.
+# source goes, and a leftover stagelog.test.js would keep being picked up by
+# `node --test` in the live mod folders.
 .config/herdr-app/mods/changes-view/stagelog.js
 .config/herdr-app/mods/changes-view/stagelog.test.js
 .config/herdr-app/mods/viewer/stagelog.js
