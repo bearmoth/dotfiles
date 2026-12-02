@@ -27,9 +27,17 @@ Target resolution: explicit `git -C <path>` wins; else a `cd`/`pushd` that
 precedes the mutating git command in a compound command (`cd X && git ...`)
 resolves the target to X — the bypass this closes is `cd /other/repo &&
 git merge` slipping past as the session cwd. Quoted paths, `~`, and
-$HOME/${HOME} resolve statically; anything the hook cannot resolve
-statically (other variables, subshells, multiple cd hops) FAILS CLOSED for
-mutating commands, with a rephrase hint (`git -C`). Non-mutating commands
+$HOME/${HOME} resolve statically. So does a shell variable the command pins
+down itself (`W=/abs/path; git -C "$W" commit`): assigned exactly once, to a
+literal, by a plain unconditional statement at the top level of the command,
+before it is used. The hook substitutes the value and vets the real target.
+Anything else it cannot resolve statically FAILS CLOSED for mutating
+commands, with a rephrase hint (`git -C`): a variable from the environment;
+one assigned twice, conditionally, inside a block, a subshell or a function,
+or by for/read/eval/source; one used in a child shell (`bash -c`);
+substitutions; multiple cd hops. The point of the strictness: if the hook's
+value could differ from the shell's, the shell may see an empty variable,
+and `git -C ""` runs in the current directory. Non-mutating commands
 (status, log, diff, rev-parse, ls-remote, worktree list, listing forms of
 branch, ...) are never inspected, whatever their path.
 
@@ -57,7 +65,20 @@ BRANCH_READONLY_RE = re.compile(
 )
 # Output-shaping flags: read-only only when no branch name follows.
 BRANCH_LISTING_FLAG_RE = re.compile(r"--(format|sort)=")
-ASSIGN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+ASSIGN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
+# Marks a `$` the shell takes literally (single-quoted or backslashed), so
+# it is never read as an expansion.
+LIT = "\x00"
+VAR_RE = re.compile(
+    r"(?<!\x00)\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
+# Builtins that take NAME=value words and set shell variables.
+ASSIGNERS = {"export", "readonly", "local", "declare", "typeset"}
+# Builtins whose (non-flag) words name variables they set or clear.
+NAME_SETTERS = {"read", "unset", "mapfile", "readarray", "getopts"}
+# Words that open and close a block whose body may not run, or may run more
+# than once.
+BLOCK_OPEN = {"if", "while", "until", "for", "select", "case", "{"}
+BLOCK_CLOSE = {"fi", "done", "esac", "}"}
 IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*$")
 REMOTE_NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 # Words that may precede the real program in a simple command.
@@ -83,11 +104,29 @@ DYNAMIC = "$(...)"
 class Invocation(object):
     """One git command found in a shell command string."""
 
-    def __init__(self, sub, args, c_paths, cds):
+    def __init__(self, sub, args, c_paths, cds, env=None):
         self.sub = sub
         self.args = args
         self.c_paths = c_paths  # raw `git -C` words, in order
         self.cds = cds  # raw cd/pushd words that precede it in scope
+        # Variables of the shell that runs it: name -> literal value, or None
+        # when not statically known. The shell's own table, not a copy, so an
+        # assignment after this command still un-knows the variable.
+        self.env = {} if env is None else env
+
+
+class Shell(object):
+    """What is statically known about the variables of one shell process."""
+
+    def __init__(self):
+        self.env = {}  # name -> literal value, or None when not known
+        self.depth = 0  # open if/for/while/case/{ blocks
+        self.blind = False  # something unseeable ran (source, dynamic eval)
+
+    def forget_all(self):
+        self.blind = True
+        for name in self.env:
+            self.env[name] = None
 
 
 def _read_heredoc_body(s, i, delim, strip_tabs):
@@ -116,15 +155,19 @@ def _skip_backticks(s, i):
     return min(j, n)
 
 
-def _parse(s, i, cds, out, sub):
+def _parse(s, i, cds, shell, out, sub, nested=False):
     """Walk shell text from s[i], appending an Invocation to `out` for every
     simple command that runs git. `cds` is the cd/pushd list of the current
-    scope (subshells and substitutions get a copy). Returns the index after
-    the closing paren when `sub`, else len(s)."""
+    scope (subshells and substitutions get a copy). `shell` is the variable
+    state of the shell process running this text; `nested` is set inside a
+    subshell, a substitution or an eval, where an assignment is never taken
+    as known. Returns the index after the closing paren when `sub`, else
+    len(s)."""
     n = len(s)
     words = []
     cur = None
     pending = []  # heredocs whose bodies follow the next newline
+    prev = [None]  # the operator before the current simple command
 
     def flush_word():
         nonlocal cur
@@ -132,15 +175,22 @@ def _parse(s, i, cds, out, sub):
             words.append("".join(cur))
             cur = None
 
-    def end_segment():
+    def end_segment(term=None):
         flush_word()
         if words:
-            shell = _handle(list(words), cds, out)
+            # A plain statement: starts a list (not after && || | &) and is
+            # not itself piped or backgrounded, so it always runs, here.
+            plain = (not nested and prev[0] in (None, ";", "\n")
+                     and term in (None, ";", "\n", "&&"))
+            is_shell = _handle(list(words), cds, shell, out, plain)
             for p in pending:
                 if "shell" not in p:
-                    p["shell"] = shell
+                    p["shell"] = is_shell
                     p["cds"] = list(cds)
             del words[:]
+            prev[0] = term
+        elif term != "\n":
+            prev[0] = term
 
     def append(text):
         nonlocal cur
@@ -149,11 +199,11 @@ def _parse(s, i, cds, out, sub):
         cur.append(text)
 
     def substitution(j):
-        return _parse(s, j, list(cds), out, True)
+        return _parse(s, j, list(cds), shell, out, True, True)
 
     def backticks(j):
         end = _skip_backticks(s, j)
-        _parse(s[j + 1:end], 0, list(cds), out, False)
+        _parse(s[j + 1:end], 0, list(cds), shell, out, False, True)
         return end + 1
 
     while i < n:
@@ -162,33 +212,36 @@ def _parse(s, i, cds, out, sub):
             flush_word()
             i += 1
         elif c == "\n":
-            end_segment()
+            end_segment("\n")
             i += 1
             for p in pending:
                 body, i = _read_heredoc_body(s, i, p["delim"], p["strip"])
                 if p.get("shell"):
-                    _parse(body, 0, p["cds"], out, False)
+                    _parse(body, 0, p["cds"], Shell(), out, False)
             del pending[:]
         elif c == "\\":
             if i + 1 < n and s[i + 1] == "\n":
                 i += 2
             else:
                 if i + 1 < n:
-                    append(s[i + 1])
+                    append(_literal(s[i + 1]))
                 i += 2
         elif c == "#" and cur is None:
             while i < n and s[i] != "\n":
                 i += 1
         elif c in ";|":
-            end_segment()
-            i += 1
+            op = c * 2 if s.startswith(c, i + 1) else c
+            end_segment(op)
+            i += len(op)
         elif c == "&":
-            prev = s[i - 1] if i else ""
-            if prev in "<>" or (i + 1 < n and s[i + 1] == ">"):
+            before = s[i - 1] if i else ""
+            if before in "<>" or (i + 1 < n and s[i + 1] == ">"):
                 append(c)
+                i += 1
             else:
-                end_segment()
-            i += 1
+                op = "&&" if s.startswith("&", i + 1) else "&"
+                end_segment(op)
+                i += len(op)
         elif c == "<" and s.startswith("<<", i) and not s.startswith("<<<", i):
             i += 2
             strip = i < n and s[i] == "-"
@@ -217,7 +270,7 @@ def _parse(s, i, cds, out, sub):
                 if cur is not None:
                     append(DYNAMIC)
         elif c == ")":
-            end_segment()
+            end_segment(")")
             i += 1
             if sub:
                 return i
@@ -230,14 +283,14 @@ def _parse(s, i, cds, out, sub):
         elif c == "'":
             j = s.find("'", i + 1)
             j = n if j == -1 else j
-            append(s[i + 1:j])
+            append(_literal(s[i + 1:j]))
             i = j + 1
         elif c == '"':
             append("")
             i += 1
             while i < n and s[i] != '"':
                 if s[i] == "\\" and i + 1 < n:
-                    append(s[i + 1])
+                    append(_literal(s[i + 1]))
                     i += 2
                 elif s[i] == "$" and s.startswith("(", i + 1):
                     i = substitution(i + 2)
@@ -256,44 +309,148 @@ def _parse(s, i, cds, out, sub):
     return n
 
 
-def _handle(words, cds, out):
-    """Inspect one simple command. Returns True when it is a shell that may
-    read its script from a heredoc."""
+def _literal(text):
+    """Quoted text, with each `$` marked as not an expansion."""
+    return text.replace("$", LIT + "$")
+
+
+def expand_vars(text, env):
+    """`text` with $HOME and every variable known in `env` substituted; None
+    when it uses a variable whose value is not statically known. Other `$`
+    forms ($(...), $1, ${X:-y}) are left in place for the caller to reject."""
+    home = os.path.expanduser("~")
+
+    def value(m):
+        name = m.group(1) or m.group(2)
+        if name == "HOME":
+            return home
+        v = env.get(name)
+        if v is None:
+            raise KeyError(name)
+        return v
+
+    try:
+        return VAR_RE.sub(value, text)
+    except KeyError:
+        return None
+
+
+def _use(word, env):
+    """Note a word the shell will expand here. A variable used before the
+    command assigns it gets its value from somewhere the hook cannot see, so
+    it is marked unknown, and a later assignment does not make it known."""
+    for m in VAR_RE.finditer(word):
+        name = m.group(1) or m.group(2)
+        if name != "HOME":
+            env.setdefault(name, None)
+
+
+def _dynamic(word):
+    """Whether the shell would expand anything in `word`."""
+    return bool(re.search(r"(?<!\x00)\$|`", word))
+
+
+def _assign(word, shell, pinned):
+    """Record `NAME=value`. The variable becomes known only when `pinned`
+    (a plain statement outside every block), this is its first mention in the
+    shell, and the value is a literal: no substitution, no unknown variable,
+    nothing the shell would split or glob."""
+    name, value = word.split("=", 1)
+    env = shell.env
+    appended = name.endswith("+")
+    name = name.rstrip("+")
+    if name == "IFS":
+        shell.forget_all()  # changes how every unquoted expansion splits
+    if appended or not pinned or shell.blind or name in env:
+        env[name] = None
+        return
+    _use(value, env)
+    value = expand_vars(value, env)
+    if not value or LIT in value or re.search(r"[$`(\s*?\[]", value):
+        value = None
+    env[name] = value
+
+
+def _handle(words, cds, shell, out, plain=False):
+    """Inspect one simple command. `plain` says it is an unconditional
+    statement of its list. Returns True when it is a shell that may read its
+    script from a heredoc."""
+    env = shell.env
     k = 0
     while k < len(words) and (ASSIGN_RE.match(words[k]) or words[k] in KEYWORDS):
+        if words[k] in BLOCK_OPEN:
+            shell.depth += 1
+        elif words[k] in BLOCK_CLOSE:
+            shell.depth = max(0, shell.depth - 1)
         k += 1
+    pinned = plain and shell.depth == 0 and not any(w in KEYWORDS for w in words[:k])
     if k >= len(words):
+        # Assignments with no command set shell variables. (In front of a
+        # command they only reach that command's environment.)
+        for w in words:
+            if ASSIGN_RE.match(w):
+                _assign(w, shell, pinned)
         return False
     prog = os.path.basename(words[k])
     rest = words[k + 1:]
+    if prog in BLOCK_OPEN:
+        shell.depth += 1
+    elif prog in BLOCK_CLOSE:
+        shell.depth = max(0, shell.depth - 1)
     if prog in WRAPPERS:
         for j, w in enumerate(rest):
             if os.path.basename(w) == "git":
-                _record_git(rest[j + 1:], cds, out)
+                _record_git(rest[j + 1:], cds, env, out)
                 break
     elif prog in ("cd", "pushd"):
         args = [w for w in rest if not (w.startswith("-") and w != "-")]
         cds.append(args[0] if args else "")
+        _use(cds[-1], env)
     elif prog == "git":
-        _record_git(rest, cds, out)
+        _record_git(rest, cds, env, out)
+    elif prog in ASSIGNERS:
+        if any(_dynamic(w) and not ASSIGN_RE.match(w) for w in rest):
+            shell.forget_all()  # `export $(cat .env)`: names unknown
+        for w in rest:
+            if ASSIGN_RE.match(w):
+                _assign(w, shell, pinned)
+    elif prog in ("for", "select") and rest:
+        env[rest[0]] = None  # loop variable: a different value each pass
+    elif prog in NAME_SETTERS:
+        for w in rest:
+            if not w.startswith("-"):
+                env[w] = None
+    elif prog == "printf" and "-v" in rest[:-1]:
+        env[rest[rest.index("-v") + 1]] = None
+    elif prog in ("source", "."):
+        shell.forget_all()  # the sourced file may set anything
     elif prog == "eval":
-        _parse(" ".join(rest), 0, list(cds), out, False)
+        # Runs in this shell. What it assigns is never taken as known, and
+        # if its text is built at run time nothing is.
+        if any(_dynamic(w) for w in rest):
+            shell.forget_all()
+        _parse(" ".join(rest).replace(LIT, ""), 0, list(cds), shell, out,
+               False, True)
     elif prog in SHELLS:
         for j, w in enumerate(rest):
             if re.match(r"-[a-zA-Z]*c[a-zA-Z]*$", w) and j + 1 < len(rest):
-                _parse(rest[j + 1], 0, list(cds), out, False)
+                # A child process: it starts with none of this shell's
+                # unexported variables, so with nothing known.
+                _parse(rest[j + 1].replace(LIT, ""), 0, list(cds), Shell(),
+                       out, False)
                 return False
         return True
     return False
 
 
-def _record_git(args, cds, out):
+def _record_git(args, cds, env, out):
     c_paths = []
     j = 0
     while j < len(args):
         a = args[j]
         if a == "-C":
             c_paths.append(args[j + 1] if j + 1 < len(args) else "")
+            _use(c_paths[-1], env)
             j += 2
         elif a in GIT_OPTS_WITH_ARG:
             j += 2
@@ -302,12 +459,12 @@ def _record_git(args, cds, out):
         else:
             break
     if j < len(args):
-        out.append(Invocation(args[j], args[j + 1:], c_paths, list(cds)))
+        out.append(Invocation(args[j], args[j + 1:], c_paths, list(cds), env))
 
 
 def find_git_invocations(command):
     out = []
-    _parse(command, 0, [], out, False)
+    _parse(command, 0, [], Shell(), out, False)
     return out
 
 
@@ -348,17 +505,19 @@ def ff_sync_allowed(inv, default):
     return len(positionals) == 1 and positionals[0] in refs
 
 
-def static_path(raw, base):
-    """Statically resolve a shell path token (quote-stripping, ~, $HOME);
-    None when it needs shell evaluation (other variables, substitutions)."""
+def static_path(raw, base, env=None):
+    """Statically resolve a shell path token (quote-stripping, ~, $HOME, and
+    the variables known in `env`); None when it needs shell evaluation (any
+    other variable, substitutions)."""
     p = (raw or "").strip()
     if len(p) >= 2 and p[0] == p[-1] and p[0] in "\"'":
         p = p[1:-1]
     if not p:
         return os.path.realpath(os.path.expanduser("~"))  # bare `cd`
-    home = os.path.expanduser("~")
-    p = p.replace("${HOME}", home).replace("$HOME", home)
-    if re.search(r"[$`]", p) or "(" in p or p == "-":
+    if LIT in p:
+        return None  # a literal `$` in the path: not worth guessing at
+    p = expand_vars(p, env or {})
+    if p is None or re.search(r"[$`]", p) or "(" in p or p == "-":
         return None
     p = os.path.expanduser(p)
     if not os.path.isabs(p):
@@ -368,8 +527,10 @@ def static_path(raw, base):
 
 HOW_TO = (
     " Rephrase with an explicit static path — `git -C <absolute-path> ...` "
-    "with no shell variables or substitutions — so the guardrail can vet "
-    "the target (ADR-0004)."
+    "with no substitutions — so the guardrail can vet the target (ADR-0004). "
+    "A shell variable is resolved only when this same command sets it once, "
+    "as a plain `NAME=/literal/path` statement at the top level, before "
+    "using it."
 )
 
 
@@ -386,22 +547,22 @@ def resolve_invocation(inv, cwd):
             "resolve, so it is blocked (fail closed)." + HOW_TO
         )
     if inv.cds:
-        p = static_path(inv.cds[0], cwd)
+        p = static_path(inv.cds[0], cwd, inv.env)
         if p is None:
             return None, (
                 "Git guardrail (ADR-0004): this mutating git command follows "
                 "`cd %s`, whose path cannot be statically resolved "
                 "(variables/subshells), so it is blocked (fail closed)."
-                % inv.cds[0] + HOW_TO
+                % inv.cds[0].replace(LIT, "") + HOW_TO
             )
         base = p
     for raw in inv.c_paths:
-        p = static_path(raw, base)
+        p = static_path(raw, base, inv.env)
         if p is None:
             return None, (
                 "Git guardrail (ADR-0004): the `git -C %s` path cannot be "
                 "statically resolved (variables/subshells), so this mutating "
-                "command is blocked (fail closed)." % raw + HOW_TO
+                "command is blocked (fail closed)." % raw.replace(LIT, "") + HOW_TO
             )
         base = p
     return os.path.realpath(base), None

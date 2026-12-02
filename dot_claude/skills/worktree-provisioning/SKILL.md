@@ -57,6 +57,10 @@ An unresolvable repo is blocked loudly: fix the registry
 (registry-maintenance), don't work around it. A scratch repo under a temp
 directory (`/tmp`, `$TMPDIR`) with no context is exempt.
 Read-only git (status, log, diff, ...) is never blocked.
+A mutating command whose target the hook cannot work out is blocked. Use
+`git -C <absolute-path>`, or set the path once as a plain statement in the
+same command (`W=/abs/path; git -C "$W" commit`). A variable set
+conditionally, inside a block, or read inside `bash -c` is not resolved.
 
 ## Cleanup sweep (user-triggered only)
 
