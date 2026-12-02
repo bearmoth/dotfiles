@@ -1,7 +1,8 @@
 // node --test mods/viewer  (pure helpers only)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loads, clampScroll, overlayRows, watchItem, reloadFailed, splitCommand } from "./pane.js";
+import { readFileSync } from "node:fs";
+import { loads, clampScroll, overlayRows, watchItem, reloadFailed, splitCommand, commandFailed } from "./pane.js";
 
 test("loads: one that finishes after a later one was used is thrown away", () => {
   const l = loads();
@@ -168,8 +169,8 @@ test("watchItem: a diff's reload that throws is reported like a file's (through 
   assert.deepEqual(faults, ["Error: boom"]);
 });
 
-// A split from the diff pane (dotfiles#65 C16): herdr starts a split's terminal in the space's
-// first folder when the pane split is a mod's, so the viewer opens the terminal itself.
+// A split from the diff pane (dotfiles#65 C16): herdr starts a split's terminal in the folder the
+// space was made in when the pane split is a mod's, so the viewer opens the terminal itself.
 const here = {
   vid: "v1", item: { kind: "diff", root: "/repo", rel: "a.js", on: null },
   tabs: { t1: "v1", t2: "v2" },
@@ -186,11 +187,39 @@ test("splitCommand: only the copy whose pane has the keyboard answers", () => {
   assert.equal(splitCommand("split-down", { ...here, vid: "v2" }), null, "another tab's viewer");
   assert.equal(splitCommand("split-down", { ...here, focused: { pane: "p-term", tab: "t1" } }), null, "a terminal has it");
   assert.equal(splitCommand("split-down", { ...here, focused: null }), null);
-  assert.equal(splitCommand("split-down", { ...here, tabs: undefined }), null, "this copy isn't in a tab it knows of");
+  assert.equal(splitCommand("split-down", { ...here, tabs: undefined, focused: { pane: null, tab: "t1" } }), null, "no pane is focused (a layout terminal block)");
+});
+
+test("splitCommand: a copy that can't find its own pane still splits when a viewer pane nobody claims is focused (never a dead key)", () => {
+  const lost = { ...here, vid: "v9", tabs: { t2: "v2" } }; // this copy is in no tab it knows of; t1's viewer has no owner
+  assert.deepEqual(splitCommand("split-down", lost), { name: "pane.split", args: { direction: "down", pane: "p-view" } });
+  assert.equal(splitCommand("split-down", { ...lost, tabs: { t1: "v1", t2: "v2" } }), null, "t1's viewer has an owner: that copy answers");
+  assert.equal(splitCommand("split-down", { ...lost, focused: { pane: "p-term", tab: "t1" } }), null, "a terminal is focused");
 });
 
 test("splitCommand: with nothing shown there is no folder to give: an ordinary split of this pane", () => {
   assert.deepEqual(splitCommand("split-down", { ...here, item: null }), { name: "pane.split", args: { direction: "down", pane: "p-view" } });
+  assert.deepEqual(splitCommand("split-right", { ...here, item: { kind: "file", rel: "a.js" } }), { name: "pane.split", args: { direction: "right", pane: "p-view" } }, "an item with no root");
+});
+
+test("splitCommand: every viewer command keys.json binds is one it answers", () => {
+  // The chezmoi template in the repo; the rendered keys.json where the mods are deployed.
+  const read = (name) => { try { return readFileSync(new URL(`../../${name}`, import.meta.url), "utf8"); } catch { return null; } };
+  const keys = read("keys.json.tmpl") ?? read("keys.json");
+  assert.notEqual(keys, null, "keys.json(.tmpl) is beside mods/");
+  const bound = [...keys.matchAll(/"viewer\.([a-z-]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(bound.sort(), ["split-down", "split-right"]);
+  for (const c of bound) assert.notEqual(splitCommand(c, here), null, c);
+  // In the viewer's own section, and on the very keys that split that way everywhere else.
+  assert.ok(keys.includes('"mod:viewer": {'), "the section herdr reads for this mod");
+  const viewerKeys = [...keys.matchAll(/^\s*("[^"]+"): "viewer\.split-(right|down)"/gm)];
+  assert.equal(viewerKeys.length, 2);
+  for (const [, key, way] of viewerKeys) assert.ok(keys.includes(`${key}: "pane.split:${way}"`), `${key} splits ${way} in the global section too`);
+});
+
+test("commandFailed: a refused split is named as one; any other key command isn't", () => {
+  assert.equal(commandFailed("split-down", new Error("terminal.open: no such folder")), "Split failed: terminal.open: no such folder");
+  assert.equal(commandFailed("focus", new Error("boom")), "Key command failed: boom");
 });
 
 test("splitCommand: other commands are not its business", () => {

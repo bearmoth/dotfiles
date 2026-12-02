@@ -109,7 +109,7 @@
 {{- /*
   The viewer pane (a file or a diff) has no terminal, so herdr would start a
   split's terminal in the folder the space was made in. The split keys go to
-  the viewer instead, which opens the terminal in the repo it shows.
+  the viewer instead, which opens the terminal in the root of what it shows.
 */}},
   "mod:viewer": {
     "{{ $cmd }}-\\": "viewer.split-right",
