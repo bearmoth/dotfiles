@@ -483,8 +483,8 @@ export default class Changes extends View {
   }
 
   // `pressed`: the box's text when Commit was pressed. That is what's committed, and all that is
-  // cleared afterwards: text typed since stays in the box (leftInBox), or in the folder's draft
-  // if Phil has left it.
+  // cleared afterwards: text typed since stays (leftInBox). The folder's text is in the box while
+  // the folder is shown (also on a later visit: Phil left and came back), else in its kept draft.
   runCommit(cx, pressed) {
     const root = this.root, on = this.on, context = this.context, message = pressed.trim();
     // No wait for a refresh in flight: the counter bumps at the commit's start and end throw away
@@ -496,7 +496,7 @@ export default class Changes extends View {
         await this.writes;
         const r = await exec("git", ["commit", "-m", message], { cwd: root, on });
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
-        const here = this.context === context, left = leftInBox(pressed, here ? this.message : this.drafts.get(context.key) ?? "");
+        const here = this.context?.key === context.key, left = leftInBox(pressed, here ? this.message : this.drafts.get(context.key) ?? "");
         if (here && left !== this.message) { this.message = left; this.input.set_value(left); }
         if (here || !left) this.drafts.delete(context.key); else this.drafts.set(context.key, left);
       } catch (e) { if (this.current(context)) this.note = failNote(e); }

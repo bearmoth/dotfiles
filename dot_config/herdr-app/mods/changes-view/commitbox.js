@@ -53,12 +53,15 @@ export function commitRequest({ message, staged, merging, conflicts, root, busy,
 }
 
 // What stays in the message box once a commit has gone through. `pressed` is the box's text at the
-// press (what was committed); `box` is its text now. Unchanged, it is cleared. Text typed on after
-// the press stays, without the part that was committed. Anything else (replaced, edited in the
-// middle, part deleted) is Phil's next message, or can't be told apart from one: all of it stays.
+// press (what was committed); `box` is its text now. Spaces round the committed text don't count.
+// Unchanged, it is cleared. Text typed on after the press (a space or a new line, then more) stays,
+// without the part that was committed. Anything else (replaced, edited in the middle, part deleted,
+// a word finished in place) is Phil's next message, or can't be told apart from one: all of it
+// stays, never a fragment.
 export function leftInBox(pressed, box) {
-  if (box.trim() === pressed.trim()) return "";
-  return pressed.trim() && box.startsWith(pressed) ? box.slice(pressed.length).trimStart() : box;
+  const done = pressed.trim(), now = box.trimStart(), rest = now.slice(done.length);
+  if (now.trim() === done) return "";
+  return now.startsWith(done) && /^\s/.test(rest) ? rest.trimStart() : box;
 }
 
 // A refresh has finished and a commit is queued: every Commit is, so it never runs on the boxes
@@ -77,7 +80,8 @@ export function queuedCommit({ sameVisit, loading, state, confirmed, stagedThen,
 }
 
 // What's staged, to compare across a wait: each staged or part-staged file with its state, and
-// whether a merge is in progress (the commit would be a merge commit, with the merge's message).
+// whether a merge is in progress (the commit would be a merge commit, with the merge's message;
+// not which merge: one replaced by another meanwhile would pass, if nothing staged differs).
 // (A hunk staged on a file that stays part-staged doesn't show here; that needs the index.)
 export function stagedSnapshot(files, merging = false) {
   const staged = files.filter((f) => f.stage === "staged" || f.stage === "partial").map((f) => `${f.path}\t${f.stage}`).sort().join("\n");

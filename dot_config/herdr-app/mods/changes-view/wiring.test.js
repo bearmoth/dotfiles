@@ -336,3 +336,37 @@ test("Phil moved to another folder just as git commit finished: the committed me
   assert.equal(ui.c.input.value(), "");
   ui.done();
 });
+
+test("Phil left the folder and came back while git commit ran: the committed message is cleared from the box", async () => {
+  const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, "/B": { "z.js": " M" } }); ui.type("fix the thing");
+  world.hold.add("commit"); ui.press(); await settle();
+  await ui.go("/B"); await ui.go("/A");
+  assert.equal(ui.c.input.value(), "fix the thing", "back, and the commit still runs");
+  ui.type("fix the thing\nnext");
+  release("commit"); await settle();
+  assert.equal(commits().length, 1);
+  assert.equal(ui.c.input.value(), "next"); assert.equal(ui.c.message, "next");
+  await ui.go("/B"); await ui.go("/A");
+  assert.equal(ui.c.input.value(), "next", "and no older draft comes back");
+  ui.done();
+});
+
+test("a merge that started while the commit waited: refused, not committed as a merge", async () => {
+  const ui = await boot(two());
+  world.hold.add("status"); ui.press(); await settle();
+  world.merging["/A"] = true;
+  world.hold.clear(); release("status"); await settle();
+  assert.equal(commits().length, 0);
+  assert.match(ui.c.note, /what's staged changed/);
+  ui.done();
+});
+
+test("a merge commit: text typed on during the wait is still there after the merge is over", async () => {
+  const ui = await boot(two(), { merging: true }); ui.type("Merge branch 'x'");
+  world.hold.add("status"); ui.press(); await settle();
+  ui.type("Merge branch 'x'\nnext");
+  world.hold.clear(); release("status"); await settle();
+  assert.deepEqual(commits().map((l) => [l.message, l.merge]), [["Merge branch 'x'", true]]);
+  assert.equal(ui.c.input.value(), "next");
+  ui.done();
+});
