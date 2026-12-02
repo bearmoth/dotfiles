@@ -379,9 +379,10 @@ then hand-tested by Phil on the combined branch (lazygit, an agent's worktree, a
   refresh; a diff pane stays as last loaded), while a reload that throws, or a start-up that
   throws, is shown, in the sidebar's note line ("Couldn't reload after a change: …") or the
   diff pane's header ("Reload failed: …"), and the watch carries on (`watcher` in `watch.js`,
-  `watchItem` in `pane.js`). Either line stays until something else sets or clears that slot
-  (a stage or commit action, a signal from the other pane, another folder or file); a later
-  reload that works does not clear it. Still swallowed by herdr: an error thrown later, inside
+  `watchItem` in `pane.js`). Either line stays until something else sets or clears that slot; a
+  later reload that works does not clear it. In the sidebar that is a stage, a commit press,
+  opening a file, another folder, or a failed write heard from the diff pane. In the diff pane it
+  is a stage action, a sidebar write on that file, or another file. Still swallowed by herdr: an error thrown later, inside
   the task a reload spawns, and a reload started by a timer rather than by the watch.
 
 ### Later, if needed
