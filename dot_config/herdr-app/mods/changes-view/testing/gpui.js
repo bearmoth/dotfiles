@@ -5,9 +5,13 @@ export class View {}
 export const div = el, svg = el, v_flex = el, h_flex = el;
 export const Textarea = { new: el }, Scrollbar = { vertical: el };
 export const ScrollHandle = { new: () => ({ scroll_to_item() {} }) };
+// The viewer's: a virtual list and its scroll handle, an editor for whole files.
+export const v_virtual_list = el, Editor = { new: el }, EditorState = { new: () => ({ release() {}, focus() {} }) };
+export const VirtualListScrollHandle = { new: () => ({ scroll_to_item() {}, viewport_size: () => ({ width: 800, height: 600 }), offset: () => ({ x: 0, y: 0 }) }) };
 export const TextareaState = { new: () => {
   let value = ""; const handlers = {};
-  return { set_auto_grow() {}, focus() {}, on(name, fn) { handlers[name] = fn; }, set_value(v) { value = v; }, value: () => value,
+  // sets: how often the view replaced the text (set_value), which in the app may move the caret.
+  return { sets: 0, set_auto_grow() {}, focus() {}, on(name, fn) { handlers[name] = fn; }, set_value(v) { value = v; this.sets++; }, value: () => value,
     emit(name, e, cx) { handlers[name]?.(e, cx); } };
 } };
 
@@ -18,10 +22,11 @@ export const TextareaState = { new: () => {
 // in spawned tasks are swallowed by herdr, so here they are collected in `errors` for the test
 // to check. Timers (cx.timer.after / every) are accepted and never run.
 export function runtime() {
-  const errors = [];
+  const errors = [], misuse = [];
   const make = () => {
     let live = true;
-    const use = (what) => { if (!live) throw new Error(`cx is no longer valid (${what})`); };
+    // misuse keeps every use of a dead cx, even one whose throw the mod then catches.
+    const use = (what) => { if (!live) { misuse.push(what); throw new Error(`cx is no longer valid (${what})`); } };
     const cx = {
       notify() { use("notify"); }, stop_propagation() { use("stop_propagation"); },
       spawn(fn) {
@@ -34,7 +39,7 @@ export function runtime() {
     return { cx, end() { live = false; } };
   };
   return {
-    errors,
+    errors, misuse,
     // One call from herdr into the view (a click, a key, init): its cx dies when the call returns.
     call(fn) { const c = make(); try { return fn(c.cx); } finally { c.end(); } },
   };

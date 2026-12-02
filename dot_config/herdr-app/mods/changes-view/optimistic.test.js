@@ -180,10 +180,32 @@ test("hear: a failed viewer write drops its tick and says why, naming the file",
   assert.equal(out.note, "a.js: Stage failed: git is busy · try again");
 });
 
-test("hear: a write with no tick of its own (a hunk) still makes a refresh in flight stale; a good one clears the note", () => {
+test("hear: a write that sent no start (a side taken, a hunk discarded) still makes a refresh in flight stale; a good one clears the note", () => {
   const l = ledger(), out = hear(l, null, sig({ paths: ["a.js"] }), "/r", null, 0);
   assert.equal(out.ledger.gen, l.gen + 1);
   assert.equal(out.note, null);
+});
+
+test("hear: a viewer hunk about to be applied (tick: false) ticks nothing, but counts as a write running", () => {
+  const out = hear(ledger(), sig({ paths: ["a.js"], stage: true, op: "v1", tick: false }), null, "/r", null, 5);
+  assert.equal(box(git(" M"), out.ledger), "unstaged", "a hunk doesn't stage the whole file");
+  assert.equal(writing(out.ledger), true);
+  assert.deepEqual(out.ledger.ops[0].paths, ["a.js"], "the op still names its file");
+  assert.equal(out.refresh, false);
+});
+
+test("hear: the hunk's 'done' ends the write and makes a refresh in flight stale; a failed one says why", () => {
+  const l = hear(ledger(), sig({ paths: ["a.js"], stage: true, op: "v1", tick: false }), null, "/r", null, 0).ledger;
+  const ok = hear(l, null, sig({ paths: ["a.js"], op: "v1", ok: true }), "/r", null, 0);
+  assert.equal(writing(ok.ledger), false); assert.equal(ok.ledger.gen, l.gen + 1); assert.equal(ok.refresh, true);
+  const bad = hear(l, null, sig({ paths: ["a.js"], op: "v1", ok: false, error: "Stage failed: patch does not apply" }), "/r", null, 0);
+  assert.equal(writing(bad.ledger), false); assert.equal(bad.note, "a.js: Stage failed: patch does not apply");
+});
+
+test("land: a hunk that never reported back (the viewer closed mid-write) stops counting after 10 s, like a file stage", () => {
+  const l = hear(ledger(), sig({ paths: ["a.js"], stage: true, op: "v1", tick: false }), null, "/r", null, 0).ledger;
+  assert.equal(writing(land(l, l.gen, STALE_MS - 1).ledger), true);
+  assert.equal(writing(land(l, l.gen, STALE_MS + 1).ledger), false);
 });
 
 test("hear: both at once (the write was quick) ticks, then settles", () => {
@@ -260,4 +282,21 @@ test("writing: true while any write (the sidebar's or the viewer's) hasn't finis
   assert.equal(writing(l), true); // the viewer's is still running
   l = settle(l, "v1", false); // a failed one is dropped
   assert.equal(writing(l), false);
+});
+
+test("ticked: a path covers itself and what's under it as a folder, never a name that only starts alike", () => {
+  const files = [f("a", " M"), f("ab/x.js", " M"), f("a.js", " M"), f("src/a/b/c.js", " M"), f("src/ab.js", " M")];
+  const staged = (paths) => ticked(files, paths, true).filter((x) => x.stage === "staged").map((x) => x.path);
+  assert.deepEqual(staged(["a"]), ["a"]);
+  assert.deepEqual(staged(["src/a"]), ["src/a/b/c.js"]);
+  assert.deepEqual(staged(["src"]), ["src/a/b/c.js", "src/ab.js"]);
+  assert.deepEqual(staged(["."]).length, 5);
+  assert.deepEqual(staged([]), []);
+});
+
+test("ticked: a write naming 20,000 files one by one (a conflict among them) is still quick", () => {
+  const files = Array.from({ length: 20000 }, (_, i) => f(`dir${i % 50}/f${i}.js`, " M")), paths = files.map((x) => x.path);
+  const t = Date.now(), out = ticked(files, paths, true);
+  assert.equal(out.every((x) => x.stage === "staged"), true);
+  assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms: once per file, not once per file per path`);
 });

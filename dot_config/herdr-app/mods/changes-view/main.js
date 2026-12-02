@@ -1,7 +1,8 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, ScrollHandle } from "gpui-base";
 import { openInViewer } from "./open.js";
-import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stagedSnapshot, notCommitted, withWhy, stopOf, failNote } from "./commitbox.js";
+import { tree, SHOWN, sharedRow } from "./tree.js";
+import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stagedSnapshot, notCommitted, withWhy, stopOf, failNote, leftInBox } from "./commitbox.js";
 import { ledger, issue, settle, bump, land, shown, hearAll, writing } from "./optimistic.js";
 import { signal, latest, since, gitError } from "./signals.js";
 import { extraWatch, watcher, ignorable } from "./watch.js";
@@ -59,23 +60,6 @@ function key() {
 // the folder watch would see it, and every refresh would start the next one.
 const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 
-// Changed files as nested folders: { dirs: Map(name -> node), files: [{ name, file }] }.
-function tree(files) {
-  const top = { dirs: new Map(), files: [] };
-  for (const f of files) {
-    const parts = f.path.split("/");
-    let n = top;
-    for (const p of parts.slice(0, -1)) {
-      if (!n.dirs.has(p)) n.dirs.set(p, { dirs: new Map(), files: [] });
-      n = n.dirs.get(p);
-    }
-    n.files.push({ name: parts[parts.length - 1], file: f });
-  }
-  // Each folder's checkbox: the combined state of every file under it.
-  const fill = (n) => { const all = [...n.files.map(x => x.file.stage), ...[...n.dirs.values()].map(fill)]; return (n.stage = combine(all)); };
-  fill(top);
-  return top;
-}
 const byName = (a, b) => a[0].localeCompare(b[0]);
 let writeCount = 0;
 export default class Changes extends View {
@@ -125,12 +109,18 @@ export default class Changes extends View {
     this.watches = [root, extraWatch(root, gitDir)].filter(Boolean).map((path) => {
       const w = watcher(watchFolder, path);
       // Agents' worktrees, objects and lock files under .git can't change this status: skip those batches.
-      // A failed watch is started again by the next refresh (the 10 s timer at the latest).
-      cx.spawn(async (cx) => { try { await w.run((batch) => { if (!ignorable(batch, path, gitDir)) changed(cx); }); } catch { if (this.watched === root) this.watched = null; } });
+      // A failed watch is started again by the next refresh (the 10 s timer at the latest). A reload
+      // that throws is a bug here, not a failed watch: it is shown, and the watch goes on (watch.js).
+      cx.spawn(async (cx) => {
+        try { await w.run((batch) => { if (!ignorable(batch, path, gitDir)) changed(cx); }, (e) => this.fault(e, cx)); }
+        catch { if (this.watched === root) this.watched = null; }
+      });
       return w;
     });
   }
   unwatch() { for (const w of this.watches ?? []) w.stop(); this.watches = []; this.watched = null; }
+  // A reload after a folder change threw. herdr would swallow it with the task; say it instead.
+  fault(e, cx) { this.note = `Couldn't reload after a change: ${String(e).replace(/^Error: /, "")}`; cx.notify(); }
 
   // One visit to a folder: results from an earlier visit to the same folder are stale too.
   current(context) {
@@ -185,8 +175,10 @@ export default class Changes extends View {
           }
         }
         const files = [];
+        // Every changed file is kept, so the counts, the commit's checks and the writes see them all;
+        // only the rows drawn are capped (tree.js).
         const entries = status.stdout.split("\0").filter(Boolean);
-        for (const entry of entries.slice(0, 1000)) {
+        for (const entry of entries) {
           const xy = entry.slice(0, 2), path = entry.slice(3), fresh = xy === "??";
           const conflict = xy.includes("U") || xy === "AA" || xy === "DD";
           const s = conflict ? "U" : fresh ? "?" : xy.includes("D") ? "D" : xy.includes("A") ? "A" : "M";
@@ -221,7 +213,7 @@ export default class Changes extends View {
         // terminal) to exactly the last commit's content: say so rather than let it vanish.
         const gone = this.files.filter(f => f.stage === "conflict" && !files.some(n => n.path === f.path)).map(f => f.path);
         if (gone.length) this.info = `${gone.join(", ")}: resolved · same as the last commit, so nothing to stage`;
-        this.root = root; this.on = on; this.hasHead = head.code === 0; this.merging = merging; this.gitFiles = files; this.show(); this.limited = entries.length > 1000; this.error = null; this.confirmed = read;
+        this.root = root; this.on = on; this.hasHead = head.code === 0; this.merging = merging; this.gitFiles = files; this.show(); this.error = null; this.confirmed = read;
         this.watch(root, gitDir, cx);
         if (this.open && !this.files.some((f) => f.path === this.open)) this.open = null;
       } catch (e) { if (this.current(context)) this.error = String(e); }
@@ -230,7 +222,11 @@ export default class Changes extends View {
   }
 
   // What the boxes show: git's last answer plus our writes it hasn't confirmed (optimistic.js).
-  show() { this.files = shown(this.gitFiles, this.ledger); this.tree = tree(this.files.filter(f => f.stage !== "conflict")); }
+  show() {
+    this.files = shown(this.gitFiles, this.ledger); this.tree = tree(this.files.filter(f => f.stage !== "conflict"), SHOWN);
+    this.limited = this.tree.more > 0; // some files have no row: said under the list
+  }
+
 
   // Tell the viewer (and any other copy) that git's index changed in this repo: it reloads the diff it shows.
   // Appended to the recent signals (signals.js), so it can't wipe out one this copy hasn't heard yet.
@@ -319,8 +315,7 @@ export default class Changes extends View {
   // the name truncates before it. pr(10) keeps the boxes clear of the scrollbar overlay.
   rows(node, prefix, depth, parent, out, t, focusedNow) {
     for (const [name, d] of [...node.dirs].sort(byName)) {
-      let label = name, path = prefix ? `${prefix}/${name}` : name, n = d;
-      while (!n.files.length && n.dirs.size === 1) { const [[c, cd]] = n.dirs; label += `/${c}`; path += `/${c}`; n = cd; }
+      const { label, node: n } = sharedRow(name, d), path = prefix ? `${prefix}/${label}` : label;
       const open = !this.collapsed.has(path), cur = focusedNow && this.cursor === path;
       this.order.push({ path, dir: true, parent }); this.dirStates.set(path, n.stage);
       out.push(h_flex().id(`change-dir-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(10).gap(7).items_center().rounded(7).cursor_pointer()
@@ -398,7 +393,7 @@ export default class Changes extends View {
     });
   }
 
-  // The viewer is about to write (tick its file now) or has written (settle that, refresh): optimistic.js.
+  // The viewer is about to write (tick its file now; a hunk ticks nothing) or has written (settle that, refresh): optimistic.js.
   heard(starts, ends, cx) {
     const h = hearAll(this.ledger, starts, ends, this.root, this.on, Date.now());
     if (!h) return;
@@ -445,10 +440,15 @@ export default class Changes extends View {
   flushCommit(cx) {
     if (this.queued) {
       const asked = this.queued; this.queued = null;
-      const inputs = this.commitInputs();
-      const next = queuedCommit({ sameVisit: asked.context === this.context, loading: this.loading, state: commitRequest(inputs), confirmed: this.confirmed > asked.after, stagedThen: asked.staged, stagedNow: stagedSnapshot(this.files) });
+      // The message is the one at the press: what Phil types while it waits is for the next commit.
+      // lookingUp: no read was begun after the press. With a commit allowed, only one thing stops a
+      // refresh from starting its read: the folder in focus has no known root yet (at the press, or
+      // when the read running then had landed). A read that was begun and not confirmed (it failed,
+      // or its answer was thrown away) is not this.
+      const inputs = { ...this.commitInputs(), message: asked.message, lookingUp: this.reads === asked.after };
+      const next = queuedCommit({ sameVisit: asked.context === this.context, loading: this.loading, state: commitRequest(inputs), confirmed: this.confirmed > asked.after, stagedThen: asked.staged, stagedNow: stagedSnapshot(this.files, this.merging) });
       if (next === "wait") this.queued = asked;
-      else if (next === "commit") this.runCommit(cx);
+      else if (next === "commit") this.runCommit(cx, asked.message);
       else if (next === "drop") this.missed.set(asked.context.key, notCommitted(next, inputs));
       else this.note = withWhy(this.note, notCommitted(next, inputs)); // a stage that failed meanwhile keeps its reason
     }
@@ -460,16 +460,21 @@ export default class Changes extends View {
   // folder switch, a viewer hunk, a terminal), so it runs only once a read begun now still finds
   // staged what Phil sees (flushCommit). A stage or refresh still running is waited for first.
   // Known gap: a write nothing here has heard of that lands between that read and the commit.
+  // The message is taken now, with the press: the box stays editable while the commit waits.
   commit(cx) {
+    this.message = this.input.value(); // the box itself: its change event for the last key may not have come yet
     if (this.commitState() === "no") return;
-    this.queued = { context: this.context, staged: stagedSnapshot(this.files), after: this.reads }; this.note = null;
+    this.queued = { context: this.context, staged: stagedSnapshot(this.files, this.merging), after: this.reads, message: this.message }; this.note = null;
     this.refresh(cx); // a read that starts now; one already running runs again when it lands
     if (!this.loading) this.flushCommit(cx); // no read could start: refuse out loud, not wait silently
     cx.notify();
   }
 
-  runCommit(cx) {
-    const root = this.root, on = this.on, context = this.context, message = this.message.trim();
+  // `pressed`: the box's text when Commit was pressed. That is what's committed, and all that is
+  // cleared afterwards: text typed since stays (leftInBox). The folder's text is in the box while
+  // the folder is shown (also on a later visit: Phil left and came back), else in its kept draft.
+  runCommit(cx, pressed) {
+    const root = this.root, on = this.on, context = this.context, message = pressed.trim();
     // No wait for a refresh in flight: the counter bumps at the commit's start and end throw away
     // any refresh that spans it (optimistic.js), and the refresh in finally brings git's answer.
     this.busy = true; this.note = null; this.ledger = bump(this.ledger);
@@ -479,9 +484,13 @@ export default class Changes extends View {
         await this.writes;
         const r = await exec("git", ["commit", "-m", message], { cwd: root, on });
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
-        if (this.current(context)) { this.message = ""; this.input.set_value(""); }
-        this.drafts.delete(context.key);
-      } catch (e) { if (this.current(context)) this.note = failNote(e); }
+        // The box itself is read, not this.message: a key pressed just now may not have reached it yet.
+        const here = this.context?.key === context.key;
+        const now = here ? this.input.value() : this.drafts.get(context.key) ?? "";
+        const left = leftInBox(pressed, now);
+        if (here) { this.message = left; if (left !== now) this.input.set_value(left); }
+        if (!here && left) this.drafts.set(context.key, left); else this.drafts.delete(context.key);
+      } catch (e) { if (this.context?.key === context.key) this.note = failNote(e); } // shown in its folder, also on a later visit
       finally { this.busy = false; this.ledger = bump(this.ledger); if (this.commitHandle.is_focused()) this.take(); this.announce(root, on); this.refresh(cx); cx.notify(); }
     });
     cx.notify();

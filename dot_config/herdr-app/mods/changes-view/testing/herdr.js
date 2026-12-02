@@ -1,12 +1,13 @@
-// A fake `herdr` for wiring.test.js: just enough of the runtime to drive main.js in node.
+// A fake `herdr` for wiring.test.js (here and in mods/viewer): just enough of the runtime to drive
+// a mod's main.js in node.
 // The app never loads it: a mod's entry is its main.js, and main.js doesn't import this.
 // What it models, and what it doesn't:
 // - git as one map per folder, path -> porcelain XY. `status` reads that map when it is CALLED and
 //   can be held (a slow read in a big repo) or made to fail; `add` / `restore --staged` take an
 //   index lock (a second write while one is held is refused, as git does) and can be held or made
 //   to fail; `commit` can be held or made to fail, and takes each file's staged part;
-// - folders: every key of world.repos is its own repo root (so a folder and its root are never
-//   told apart); anything else is "not a repository";
+// - folders: every key of world.repos is its own repo root; world.inside[folder] = root puts a
+//   folder inside a repo (for the root lookup only); anything else is "not a repository";
 // - shared values, and folder watches that a test fires by hand (fire).
 // - a remote machine only as a name: spaces()[0].machine (world.machine), logged as `on` with
 //   each git call, so a test can check where a command was sent;
@@ -18,10 +19,11 @@ export const world = {};
 const store = new Map();
 export function reset(repos, cwd = Object.keys(repos)[0]) {
   store.clear();
-  Object.assign(world, { cwd, repos, hold: new Set(), held: { status: [], write: [], root: [], top: [], merge: [], commit: [] }, space: "space", machine: null, fail: new Set(), locks: {}, merging: {}, log: [], watchers: [] });
+  Object.assign(world, { cwd, repos, hold: new Set(), held: { status: [], write: [], root: [], top: [], merge: [], commit: [], apply: [] }, space: "space", props: null, machine: null, fail: new Set(), locks: {}, merging: {}, mergeMsg: {}, inside: {}, log: [], watchers: [] });
 }
 // Let the oldest held call of a kind answer: "status", "write" (add or unstage), "root" (the folder's
-// root lookup), "top" and "merge" (the first and the last read of a refresh), "commit".
+// root lookup), "top" and "merge" (the first and the last read of a refresh), "commit", "apply" (the
+// viewer's hunk write).
 export const release = (kind) => { const go = world.held[kind].shift(); if (!go) throw new Error(`nothing held: ${kind}`); go(); };
 export const commits = () => world.log.filter((l) => l.cmd === "commit" && l.ok);
 // The folder watch on `path` reports a batch of changed paths.
@@ -31,11 +33,13 @@ export const shared = (k) => store.get(k), setShared = (k, v) => { store.set(k, 
 export const spaces = () => [{ active: true, id: world.space, machine: world.machine, folder: world.cwd }];
 export const focused = () => ({ pane: "p1", tab: "t1", cwd: world.cwd });
 export const panes = () => [{ pane: "p1", tab: "t1", cwd: world.cwd }];
+export const props = () => world.props, settings = () => ({ font_size: 11 });
 export const theme = () => ({}), run = () => {}, checking = () => true, nextCommand = () => new Promise(() => {});
-export const readTextFile = async () => null, writeTextFile = async () => {};
+// The only file there is to read: a merge's message (world.mergeMsg[folder]).
+export const readTextFile = async (path) => (path.endsWith("/.git/MERGE_MSG") ? world.mergeMsg[path.slice(0, -"/.git/MERGE_MSG".length)] ?? null : null), writeTextFile = async () => {};
 export function watchFolder(path) {
-  let fire; const p = new Promise((r) => (fire = r));
-  p.cancel = () => fire([]); world.watchers.push({ path, fire });
+  let fire, fail; const p = new Promise((res, rej) => { fire = res; fail = rej; });
+  p.cancel = () => fire([]); world.watchers.push({ path, fire, fail }); // fail(error): herdr takes the watch back
   return p;
 }
 
@@ -54,15 +58,21 @@ function write(repo, verb, paths) {
 export async function exec(cmd, args, opts = {}) {
   const { cwd } = opts, on = opts.on ?? null, a = args.filter((x, i) => args[i - 1] !== "-c" && x !== "-c" && x !== "--no-optional-locks");
   const repo = world.repos[cwd];
+  // The viewer's hunk write: sh -c 'printf %s "$1" | git apply <flags> -'.
+  if (cmd === "sh") return holdable("apply", () => {
+    const good = !world.fail.has("apply");
+    world.log.push({ cmd: "apply", cwd, on, script: args[1], ok: good });
+    return good ? ok() : no("error: patch failed: a.js:1\nerror: a.js: patch does not apply", 1);
+  });
   if (cmd !== "git") return ok();
   if (a[0] === "rev-parse" && a.includes("--show-toplevel")) {
     const both = a.includes("--absolute-git-dir");
     const gone = () => no("fatal: not a git repository", 128); // answered when released: the folder may have changed
     return both ? holdable("top", () => (world.repos[cwd] ? ok(`${cwd}\n${cwd}/.git\n`) : gone()))
-      : holdable("root", () => (world.repos[cwd] ? ok(`${cwd}\n`) : gone())); // alone: main.js's root lookup
+      : holdable("root", () => (world.inside[cwd] ? ok(`${world.inside[cwd]}\n`) : world.repos[cwd] ? ok(`${cwd}\n`) : gone())); // alone: main.js's root lookup
   }
   if (a[0] === "rev-parse" && a.includes("MERGE_HEAD")) return holdable("merge", () => (world.merging[cwd] ? ok("m123\n") : no()));
-  if (a[0] === "rev-parse" && a.includes("--git-path")) return no();
+  if (a[0] === "rev-parse" && a.includes("--git-path")) return world.mergeMsg[cwd] ? ok(`${cwd}/.git/MERGE_MSG\n`) : no();
   if (a[0] === "rev-parse") return ok("abc123\n");
   if (a[0] === "diff") return ok("");
   if (a[0] === "status") {
