@@ -255,3 +255,84 @@ test("a commit git refuses keeps the message and what's staged, and says why", a
   assert.equal(world.repos["/A"]["b.js"], "M ");
   ui.done();
 });
+
+// The message is the one in the box at the press (dotfiles#65 follow-up A1).
+test("text typed while the commit waits is not committed, and stays in the box", async () => {
+  const ui = await boot(two()); ui.type("fix the thing");
+  world.hold.add("status"); ui.press(); await settle();
+  ui.type("fix the thing\n\nand the next idea");
+  world.hold.clear(); release("status"); await settle();
+  assert.deepEqual(commits().map((l) => l.message), ["fix the thing"]);
+  assert.equal(ui.c.message, "and the next idea"); assert.equal(ui.c.input.value(), "and the next idea");
+  ui.done();
+});
+
+test("text typed while git commit itself runs stays too", async () => {
+  const ui = await boot(two()); ui.type("fix the thing");
+  world.hold.add("commit"); ui.press(); await settle();
+  ui.type("something else entirely");
+  release("commit"); await settle();
+  assert.deepEqual(commits().map((l) => l.message), ["fix the thing"]);
+  assert.equal(ui.c.input.value(), "something else entirely");
+  ui.done();
+});
+
+test("the box emptied while the commit waits: the press still stands, with its message", async () => {
+  const ui = await boot(two()); ui.type("fix the thing");
+  world.hold.add("status"); ui.press(); await settle();
+  ui.type("");
+  world.hold.clear(); release("status"); await settle();
+  assert.deepEqual(commits().map((l) => l.message), ["fix the thing"]);
+  assert.equal(ui.c.input.value(), "");
+  ui.done();
+});
+
+test("a refused commit leaves the box as it is now, typed text included", async () => {
+  const ui = await boot(two()); ui.type("fix the thing");
+  world.fail.add("commit"); ui.press(); ui.type("fix the thing, better"); await settle();
+  assert.equal(commits().length, 0);
+  assert.equal(ui.c.input.value(), "fix the thing, better");
+  ui.done();
+});
+
+test("Phil left the folder while git commit ran: its draft keeps only what he typed after the press", async () => {
+  const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, "/B": { "z.js": " M" } }); ui.type("fix the thing");
+  world.hold.add("commit"); ui.press(); await settle();
+  ui.type("fix the thing\nnext");
+  await ui.go("/B"); assert.equal(ui.c.input.value(), "");
+  release("commit"); await settle();
+  assert.deepEqual(commits().map((l) => [l.cwd, l.message]), [["/A", "fix the thing"]]);
+  assert.equal(ui.c.input.value(), "", "the other folder's box is untouched");
+  await ui.go("/A");
+  assert.equal(ui.c.input.value(), "next");
+  ui.done();
+});
+
+test("Phil left the folder while git commit ran, having typed nothing: no stale draft comes back", async () => {
+  const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, "/B": { "z.js": " M" } }); ui.type("fix the thing");
+  world.hold.add("commit"); ui.press(); await settle();
+  await ui.go("/B"); release("commit"); await settle(); await ui.go("/A");
+  assert.equal(ui.c.input.value(), "");
+  ui.done();
+});
+
+test("a merge that ended while the commit waited: its message isn't used for an ordinary commit", async () => {
+  const ui = await boot(two(), { merging: true });
+  world.hold.add("status"); ui.press(); await settle();
+  world.merging["/A"] = false; // git merge --quit elsewhere: the index is as it was, the merge is gone
+  world.hold.clear(); release("status"); await settle();
+  assert.equal(commits().length, 0);
+  assert.match(ui.c.note, /what's staged changed/);
+  ui.done();
+});
+
+test("Phil moved to another folder just as git commit finished: the committed message doesn't come back as a draft", async () => {
+  const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, "/B": { "z.js": " M" } });
+  await ui.go("/B"); await ui.go("/A"); ui.type("fix the thing"); // both folders' roots are known
+  world.hold.add("commit"); ui.press(); await settle();
+  world.cwd = "/B"; // moved; the panel catches up in the refresh that ends the commit
+  release("commit"); await settle(); await ui.go("/B"); await ui.go("/A");
+  assert.equal(commits().length, 1);
+  assert.equal(ui.c.input.value(), "");
+  ui.done();
+});

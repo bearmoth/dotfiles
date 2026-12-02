@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, ScrollHandle } from "gpui-base";
 import { openInViewer } from "./open.js";
-import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stagedSnapshot, notCommitted, withWhy, stopOf, failNote } from "./commitbox.js";
+import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stagedSnapshot, notCommitted, withWhy, stopOf, failNote, leftInBox } from "./commitbox.js";
 import { ledger, issue, settle, bump, land, shown, hearAll, writing } from "./optimistic.js";
 import { makeTracer } from "./stagelog.js";
 import { signal, latest, since, gitError } from "./signals.js";
@@ -457,10 +457,11 @@ export default class Changes extends View {
   flushCommit(cx) {
     if (this.queued) {
       const asked = this.queued; this.queued = null;
-      const inputs = this.commitInputs();
-      const next = queuedCommit({ sameVisit: asked.context === this.context, loading: this.loading, state: commitRequest(inputs), confirmed: this.confirmed > asked.after, stagedThen: asked.staged, stagedNow: stagedSnapshot(this.files) });
+      // The message is the one at the press: what Phil types while it waits is for the next commit.
+      const inputs = { ...this.commitInputs(), message: asked.message };
+      const next = queuedCommit({ sameVisit: asked.context === this.context, loading: this.loading, state: commitRequest(inputs), confirmed: this.confirmed > asked.after, stagedThen: asked.staged, stagedNow: stagedSnapshot(this.files, this.merging) });
       if (next === "wait") this.queued = asked;
-      else if (next === "commit") this.runCommit(cx);
+      else if (next === "commit") this.runCommit(cx, asked.message);
       else if (next === "drop") this.missed.set(asked.context.key, notCommitted(next, inputs));
       else this.note = withWhy(this.note, notCommitted(next, inputs)); // a stage that failed meanwhile keeps its reason
     }
@@ -472,16 +473,20 @@ export default class Changes extends View {
   // folder switch, a viewer hunk, a terminal), so it runs only once a read begun now still finds
   // staged what Phil sees (flushCommit). A stage or refresh still running is waited for first.
   // Known gap: a write nothing here has heard of that lands between that read and the commit.
+  // The message is taken now, with the press: the box stays editable while the commit waits.
   commit(cx) {
     if (this.commitState() === "no") return;
-    this.queued = { context: this.context, staged: stagedSnapshot(this.files), after: this.reads }; this.note = null;
+    this.queued = { context: this.context, staged: stagedSnapshot(this.files, this.merging), after: this.reads, message: this.message }; this.note = null;
     this.refresh(cx); // a read that starts now; one already running runs again when it lands
     if (!this.loading) this.flushCommit(cx); // no read could start: refuse out loud, not wait silently
     cx.notify();
   }
 
-  runCommit(cx) {
-    const root = this.root, on = this.on, context = this.context, message = this.message.trim();
+  // `pressed`: the box's text when Commit was pressed. That is what's committed, and all that is
+  // cleared afterwards: text typed since stays in the box (leftInBox), or in the folder's draft
+  // if Phil has left it.
+  runCommit(cx, pressed) {
+    const root = this.root, on = this.on, context = this.context, message = pressed.trim();
     // No wait for a refresh in flight: the counter bumps at the commit's start and end throw away
     // any refresh that spans it (optimistic.js), and the refresh in finally brings git's answer.
     this.busy = true; this.note = null; this.ledger = bump(this.ledger);
@@ -491,8 +496,9 @@ export default class Changes extends View {
         await this.writes;
         const r = await exec("git", ["commit", "-m", message], { cwd: root, on });
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
-        if (this.current(context)) { this.message = ""; this.input.set_value(""); }
-        this.drafts.delete(context.key);
+        const here = this.context === context, left = leftInBox(pressed, here ? this.message : this.drafts.get(context.key) ?? "");
+        if (here && left !== this.message) { this.message = left; this.input.set_value(left); }
+        if (here || !left) this.drafts.delete(context.key); else this.drafts.set(context.key, left);
       } catch (e) { if (this.current(context)) this.note = failNote(e); }
       finally { this.busy = false; this.ledger = bump(this.ledger); if (this.commitHandle.is_focused()) this.take(); this.announce(root, on); this.refresh(cx); cx.notify(); }
     });

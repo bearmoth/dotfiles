@@ -352,6 +352,14 @@ then hand-tested by Phil on the combined branch (lazygit, an agent's worktree, a
     or Phil moved to another folder. A stage that failed meanwhile keeps its own note (a held
     `index.lock`) in front of the refusal. (Two PR #100 reviews found a commit could run on ticks
     git hadn't made: after a failed stage, during a viewer stage, after a folder switch mid-write.)
+  - **The message is the one in the box at the press** (2026-12-02, follow-up A1; before, it was
+    read when the commit ran, so text typed during the wait went into the commit and was then
+    cleared). The box stays editable while the commit waits. Once the commit is in, only what was
+    committed is cleared: text typed on after it stays (without the committed part), and a box
+    that was replaced or edited in the middle is left whole, as the next message. If Phil has
+    left the folder by then, the same is done to that folder's kept draft. Emptying the box during
+    the wait doesn't cancel the commit. A merge that ends or starts during the wait now counts as
+    "what's staged changed", so a merge's message can't go out on an ordinary commit;
   - Known limit: a write herdr hasn't heard of can still go in if it lands between that read and
     `git commit`. Locally that is an instant (the folder watch forces another read for anything
     sooner). It is wider for a remote folder (no watch) and for a viewer hunk stage (it sends no

@@ -1,7 +1,7 @@
 // node --test mods/changes-view  (pure helpers only; the mod itself runs inside herdr-app)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stagedSnapshot, notCommitted, withWhy, stopOf, failNote } from "./commitbox.js";
+import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stagedSnapshot, notCommitted, withWhy, stopOf, failNote, leftInBox } from "./commitbox.js";
 
 test("focusStops: Stage all, tree, message, Commit, top to bottom", () => {
   assert.deepEqual(focusStops({ hasStageAll: true }), ["all", "tree", "message", "commit"]);
@@ -258,4 +258,31 @@ test("failNote: other failures show their last line, without the 'Error: ' prefi
   const who = new Error("Author identity unknown\n\n*** Please tell me who you are.\n\nfatal: unable to auto-detect email address (got 'phil@mac.(none)')");
   assert.equal(failNote(who), "Commit failed: fatal: unable to auto-detect email address (got 'phil@mac.(none)')");
   assert.equal(failNote("plain string"), "Commit failed: plain string");
+});
+
+test("leftInBox: the box still holds what was committed: clear it", () => {
+  assert.equal(leftInBox("fix the thing", "fix the thing"), "");
+  assert.equal(leftInBox("fix the thing\n", " fix the thing "), "", "spaces around it don't count as typing");
+});
+
+test("leftInBox: typed on after the press: only the new text stays", () => {
+  assert.equal(leftInBox("fix the thing", "fix the thing\n\nnext: tidy up"), "next: tidy up");
+  assert.equal(leftInBox("fix the thing", "fix the thing and more"), "and more");
+});
+
+test("leftInBox: the text was replaced or edited in the middle: it's Phil's, keep all of it", () => {
+  assert.equal(leftInBox("fix the thing", "next commit"), "next commit");
+  assert.equal(leftInBox("fix the thing", "fix that thing"), "fix that thing");
+  assert.equal(leftInBox("fix the thing", "fix the"), "fix the", "part of it deleted: not what was committed");
+});
+
+test("leftInBox: the box was emptied meanwhile: it stays empty", () => {
+  assert.equal(leftInBox("fix the thing", ""), "");
+});
+
+test("stagedSnapshot: a merge in progress is part of it, so one that ends or starts meanwhile shows", () => {
+  const files = [{ path: "a.js", stage: "staged" }];
+  assert.notEqual(stagedSnapshot(files, true), stagedSnapshot(files, false));
+  assert.equal(stagedSnapshot(files, false), stagedSnapshot(files));
+  assert.notEqual(stagedSnapshot([], true), stagedSnapshot([{ path: "merge", stage: "staged" }], false), "a file can't pass for it");
 });
