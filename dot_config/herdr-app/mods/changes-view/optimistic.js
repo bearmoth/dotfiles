@@ -27,12 +27,14 @@ export function ticked(files, paths, stage) {
 // after its write finished has landed. Every write bumps the counter when it finishes; a refresh
 // records the counter when it starts and its answer is thrown away (and the refresh run again) if
 // it moved, because that answer may have read the index from either side of the write.
-// Ops: { id, paths, stage, from ("viewer" or the sidebar), t, done (counter or null) }.
+// Ops: { id, paths, stage, from ("viewer" or the sidebar), t, done (counter or null), tick (false
+// for a viewer hunk: its file's box is left alone) }.
 export const STALE_MS = 10000;
 export const ledger = () => ({ gen: 0, ops: [] });
 
-// A write is about to run: its boxes tick now (none, for a viewer hunk: tick false). The counter stays: an unfinished write's tick lies
-// over whatever a refresh brings, so only its finish can make a refresh's answer stale.
+// A write is about to run: its boxes tick now (none, for a viewer hunk: tick false). The counter
+// stays: an unfinished write's tick lies over whatever a refresh brings, so only its finish can
+// make a refresh's answer stale.
 export const issue = (l, op) => ({ ...l, ops: [...l.ops, { ...op, done: null }] });
 
 // A write finished. A failed one is dropped at once, so the boxes go back to git's last answer.

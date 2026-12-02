@@ -67,3 +67,11 @@ test("discarding a hunk (second click) writes only the working file: no start si
   assert.match(world.log.find((l) => l.cmd === "apply").script, /git apply -R -$/);
   ui.done();
 });
+
+test("a hunk in a folder on another machine: the signals carry the machine, so that folder's sidebar hears them", async () => {
+  const ui = await boot();
+  ui.rt.call((cx) => ui.v.applyHunk({ ...it, on: "box" }, { staged: false, hunk: 0 }, "stage", cx)); await settle();
+  assert.equal(ui.sent("git.stage")[0].on, "box"); assert.equal(ui.sent("git.changed")[0].on, "box");
+  assert.equal(world.log.find((l) => l.cmd === "apply").on, "box");
+  ui.done();
+});
