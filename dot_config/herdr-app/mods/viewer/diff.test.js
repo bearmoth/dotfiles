@@ -1,7 +1,7 @@
 // node --test mods/viewer  (pure diff parsing; the mod itself runs inside herdr-app)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SECTION, diffRows, sectionAt, conflictLines, capLines, resolveBlock, splitPatch, hunkPatch, splitRows, canSplit, sideBySide } from "./diff.js";
+import { SECTION, diffRows, sectionAt, conflictLines, capLines, resolveBlock, splitPatch, hunkPatch, hunkApply, splitRows, canSplit, sideBySide } from "./diff.js";
 
 const lines = [SECTION + "Staged", "@@ -3,2 +3,2 @@", "-a", "+b", " c", SECTION + "Not staged", "@@ -10,1 +10,1 @@", "-x", "+y"];
 
@@ -198,4 +198,10 @@ test("whole-file is read from the hunk header: a pure insertion with no context 
   // git writes a one-line file's count as nothing: "-0,0 +1" and "-1 +0,0" are still whole files.
   assert.deepEqual(split(["@@ -0,0 +1 @@", "+only"]), ["@", "+"]);
   assert.deepEqual(split(["@@ -1 +0,0 @@", "-only"]), ["@", "-"]);
+});
+
+test("hunkApply: staging and unstaging a hunk write git's index; discarding one writes only the working file", () => {
+  assert.deepEqual(hunkApply("stage"), { flags: ["--cached"], index: true, stage: true });
+  assert.deepEqual(hunkApply("unstage"), { flags: ["--cached", "-R"], index: true, stage: false });
+  assert.deepEqual(hunkApply("discard"), { flags: ["-R"], index: false, stage: false });
 });

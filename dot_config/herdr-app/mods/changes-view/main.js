@@ -394,7 +394,7 @@ export default class Changes extends View {
     });
   }
 
-  // The viewer is about to write (tick its file now) or has written (settle that, refresh): optimistic.js.
+  // The viewer is about to write (tick its file now; a hunk ticks nothing) or has written (settle that, refresh): optimistic.js.
   heard(starts, ends, cx) {
     const h = hearAll(this.ledger, starts, ends, this.root, this.on, Date.now());
     if (!h) return;

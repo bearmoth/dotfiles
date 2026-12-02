@@ -4,7 +4,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { props, shared, setShared, exec, readTextFile, writeTextFile, watchFolder, theme, settings, nextCommand, checking } from "herdr";
-import { SECTION, countLines, diffRows, sectionAt, conflictLines, capLines, resolveBlock, splitPatch, hunkPatch, sideBySide } from "./diff.js";
+import { SECTION, countLines, diffRows, sectionAt, conflictLines, capLines, resolveBlock, splitPatch, hunkPatch, hunkApply, sideBySide } from "./diff.js";
 import { makeTracer } from "./stagelog.js";
 import { signal, latest, since, sameRepo, covers, gitError } from "./signals.js";
 import { loads, clampScroll, overlayRows, watchItem } from "./pane.js";
@@ -239,10 +239,13 @@ export default class Viewer extends View {
       return cx.notify();
     }
     this.confirm = null;
-    const flags = { stage: ["--cached"], unstage: ["--cached", "-R"], discard: ["-R"] }[action], id = this.id;
+    const { flags, index, stage } = hunkApply(action), id = this.id;
     this.staging = true; this.stageError = null;
-    const t0 = Date.now(); let code = null, err = null, failed = null;
-    const log = this.trace.begin({ who: "viewer", action: `hunk-${action}`, op: `v${this.vid}-${t0}`, paths: [it.rel], hunk: row.hunk }, { cwd: it.root, on: it.on, screen: { files: { [it.rel]: this.stage }, only: true } });
+    const t0 = Date.now(), op = `v${this.vid}-${t0}`; let code = null, err = null, failed = null;
+    const log = this.trace.begin({ who: "viewer", action: `hunk-${action}`, op, paths: [it.rel], hunk: row.hunk }, { cwd: it.root, on: it.on, screen: { files: { [it.rel]: this.stage }, only: true } });
+    // A hunk that writes the index says so before it starts, as a file stage does, but with no tick
+    // (the file isn't staged whole): the sidebar's Commit waits for the "done" below (the op id).
+    if (index) setShared("git.stage", signal(shared("git.stage"), { root: it.root, on: it.on, paths: [it.rel], stage, op, tick: false, src: this.src }));
     cx.spawn(async cx => {
       try {
         await log.before();
@@ -250,7 +253,7 @@ export default class Viewer extends View {
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
       } catch (e) { err = String(e); failed = `${action[0].toUpperCase() + action.slice(1)} failed: ${gitError(e)}`; if (this.id === id) this.stageError = `${failed} · reloaded`; }
       finally { log.end({ code, err }); this.staging = false;
-        this.announce(it, { paths: [it.rel], error: failed }); // always: see toggleStage
+        this.announce(it, { paths: [it.rel], ...(index ? { op, ok: err === null } : {}), error: failed }); // always: see toggleStage
         if (this.id === id) this.load(it, id, cx); cx.notify(); }
     });
   }

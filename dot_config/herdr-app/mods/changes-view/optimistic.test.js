@@ -180,10 +180,32 @@ test("hear: a failed viewer write drops its tick and says why, naming the file",
   assert.equal(out.note, "a.js: Stage failed: git is busy · try again");
 });
 
-test("hear: a write with no tick of its own (a hunk) still makes a refresh in flight stale; a good one clears the note", () => {
+test("hear: a write that sent no start (a side taken, a hunk discarded) still makes a refresh in flight stale; a good one clears the note", () => {
   const l = ledger(), out = hear(l, null, sig({ paths: ["a.js"] }), "/r", null, 0);
   assert.equal(out.ledger.gen, l.gen + 1);
   assert.equal(out.note, null);
+});
+
+test("hear: a viewer hunk about to be applied (tick: false) ticks nothing, but counts as a write running", () => {
+  const out = hear(ledger(), sig({ paths: ["a.js"], stage: true, op: "v1", tick: false }), null, "/r", null, 5);
+  assert.equal(box(git(" M"), out.ledger), "unstaged", "a hunk doesn't stage the whole file");
+  assert.equal(writing(out.ledger), true);
+  assert.deepEqual(out.ledger.ops[0].paths, ["a.js"], "the op still names its file (the stage log follows it)");
+  assert.equal(out.refresh, false);
+});
+
+test("hear: the hunk's 'done' ends the write and makes a refresh in flight stale; a failed one says why", () => {
+  const l = hear(ledger(), sig({ paths: ["a.js"], stage: true, op: "v1", tick: false }), null, "/r", null, 0).ledger;
+  const ok = hear(l, null, sig({ paths: ["a.js"], op: "v1", ok: true }), "/r", null, 0);
+  assert.equal(writing(ok.ledger), false); assert.equal(ok.ledger.gen, l.gen + 1); assert.equal(ok.refresh, true);
+  const bad = hear(l, null, sig({ paths: ["a.js"], op: "v1", ok: false, error: "Stage failed: patch does not apply" }), "/r", null, 0);
+  assert.equal(writing(bad.ledger), false); assert.equal(bad.note, "a.js: Stage failed: patch does not apply");
+});
+
+test("land: a hunk that never reported back (the viewer closed mid-write) stops counting after 10 s, like a file stage", () => {
+  const l = hear(ledger(), sig({ paths: ["a.js"], stage: true, op: "v1", tick: false }), null, "/r", null, 0).ledger;
+  assert.equal(writing(land(l, l.gen, STALE_MS - 1).ledger), true);
+  assert.equal(writing(land(l, l.gen, STALE_MS + 1).ledger), false);
 });
 
 test("hear: both at once (the write was quick) ticks, then settles", () => {

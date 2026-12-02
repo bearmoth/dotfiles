@@ -5,7 +5,8 @@
 // - no rendering, focus, real git or real timing (testing/herdr.js says what the fake git models);
 //   a missing cx.notify() (a repaint that never comes) can't be seen;
 // - the viewer's signals are handed to heard() by hand: render's reading of the shared values
-//   (since(), the timer that calls heard) and the viewer's own signal shape aren't exercised;
+//   (since(), the timer that calls heard) isn't exercised (what the viewer really sends for a
+//   hunk is checked in mods/viewer/wiring.test.js);
 // - ui.committing() restates render's own expression for the button, so it can drift from render;
 // - every fake folder is its own repo root, apart from one put inside a repo for the root lookup
 //   (world.inside), so mixing up a folder and its root mostly wouldn't show;
@@ -679,5 +680,51 @@ test("the focus moves to a folder not looked up yet after the press, and no read
   release("status"); await settle(); // the older read lands; the next can't start
   assert.equal(commits().length, 0);
   assert.equal(ui.c.note, "Not committed: git wasn't read, because the folder in focus was being looked up. Try again.");
+  ui.done();
+});
+
+// A viewer hunk stage says when it starts (dotfiles#65 follow-up A4).
+test("a viewer hunk being applied: its file's box doesn't move, and a press waits for it to end", async () => {
+  const ui = await boot({ "/A": { "a.js": "MM", "b.js": "M " } });
+  ui.hear([viewer({ paths: ["a.js"], stage: true, op: "h1", tick: false })], []); await settle();
+  assert.equal(ui.c.files.find((f) => f.path === "a.js").stage, "partial");
+  ui.press(); await settle();
+  assert.equal(commits().length, 0, "git apply --cached is still running"); assert.equal(ui.committing(), true);
+  const reads = ui.reads();
+  ui.hear([], [viewer({ paths: ["a.js"], op: "h1", ok: true })]); await settle();
+  assert.equal(ui.reads() > reads, true, "git is read again after the hunk landed");
+  assert.deepEqual(commits().map((l) => l.files), [["a.js", "b.js"]]);
+  ui.done();
+});
+
+test("a viewer hunk that makes an unstaged file part-staged while a press waits: refused, it isn't what Phil saw", async () => {
+  const ui = await boot(two());
+  ui.hear([viewer({ paths: ["a.js"], stage: true, op: "h1", tick: false })], []); await settle();
+  ui.press(); await settle();
+  world.repos["/A"]["a.js"] = "MM";
+  ui.hear([], [viewer({ paths: ["a.js"], op: "h1", ok: true })]); await settle();
+  assert.equal(commits().length, 0);
+  assert.match(ui.c.note, /what's staged changed/);
+  ui.done();
+});
+
+test("a viewer hunk that fails while a press waits: the commit runs on what git has (the viewer shows the failure)", async () => {
+  const ui = await boot({ "/A": { "a.js": "MM", "b.js": "M " } });
+  ui.hear([viewer({ paths: ["a.js"], stage: true, op: "h1", tick: false })], []); await settle();
+  ui.press(); await settle();
+  ui.hear([], [viewer({ paths: ["a.js"], op: "h1", ok: false, error: "Stage failed: patch does not apply" })]); await settle();
+  assert.deepEqual(commits().map((l) => l.files), [["a.js", "b.js"]]);
+  ui.done();
+});
+
+test("a viewer hunk that never reports back (the pane was closed mid-write): the press stops waiting once the write is 10 s old", async () => {
+  const ui = await boot({ "/A": { "a.js": "MM", "b.js": "M " } });
+  ui.hear([viewer({ paths: ["a.js"], stage: true, op: "h1", tick: false })], []); await settle();
+  ui.press(); await settle();
+  ui.refresh(); await settle();
+  assert.equal(commits().length, 0, "a refresh before then changes nothing");
+  ui.c.ledger = { ...ui.c.ledger, ops: ui.c.ledger.ops.map((o) => ({ ...o, t: o.t - 11000 })) }; // 11 s later
+  ui.refresh(); await settle(); // the 10 s timer's refresh
+  assert.deepEqual(commits().map((l) => l.files), [["a.js", "b.js"]]);
   ui.done();
 });

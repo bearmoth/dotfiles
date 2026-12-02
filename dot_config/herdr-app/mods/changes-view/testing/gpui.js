@@ -5,6 +5,9 @@ export class View {}
 export const div = el, svg = el, v_flex = el, h_flex = el;
 export const Textarea = { new: el }, Scrollbar = { vertical: el };
 export const ScrollHandle = { new: () => ({ scroll_to_item() {} }) };
+// The viewer's: a virtual list and its scroll handle, an editor for whole files.
+export const v_virtual_list = el, Editor = { new: el }, EditorState = { new: () => ({ release() {}, focus() {} }) };
+export const VirtualListScrollHandle = { new: () => ({ scroll_to_item() {}, viewport_size: () => ({ width: 800, height: 600 }), offset: () => ({ x: 0, y: 0 }) }) };
 export const TextareaState = { new: () => {
   let value = ""; const handlers = {};
   // sets: how often the view replaced the text (set_value), which in the app may move the caret.
