@@ -18,7 +18,7 @@ export const world = {};
 const store = new Map();
 export function reset(repos, cwd = Object.keys(repos)[0]) {
   store.clear();
-  Object.assign(world, { cwd, repos, hold: new Set(), held: { status: [], write: [], root: [], top: [], merge: [], commit: [] }, space: "space", machine: null, fail: new Set(), locks: {}, merging: {}, log: [], watchers: [] });
+  Object.assign(world, { cwd, repos, hold: new Set(), held: { status: [], write: [], root: [], top: [], merge: [], commit: [] }, space: "space", machine: null, fail: new Set(), locks: {}, merging: {}, mergeMsg: {}, log: [], watchers: [] });
 }
 // Let the oldest held call of a kind answer: "status", "write" (add or unstage), "root" (the folder's
 // root lookup), "top" and "merge" (the first and the last read of a refresh), "commit".
@@ -32,7 +32,8 @@ export const spaces = () => [{ active: true, id: world.space, machine: world.mac
 export const focused = () => ({ pane: "p1", tab: "t1", cwd: world.cwd });
 export const panes = () => [{ pane: "p1", tab: "t1", cwd: world.cwd }];
 export const theme = () => ({}), run = () => {}, checking = () => true, nextCommand = () => new Promise(() => {});
-export const readTextFile = async () => null, writeTextFile = async () => {};
+// The only file there is to read: a merge's message (world.mergeMsg[folder]).
+export const readTextFile = async (path) => (path.endsWith("/.git/MERGE_MSG") ? world.mergeMsg[path.slice(0, -"/.git/MERGE_MSG".length)] ?? null : null), writeTextFile = async () => {};
 export function watchFolder(path) {
   let fire; const p = new Promise((r) => (fire = r));
   p.cancel = () => fire([]); world.watchers.push({ path, fire });
@@ -62,7 +63,7 @@ export async function exec(cmd, args, opts = {}) {
       : holdable("root", () => (world.repos[cwd] ? ok(`${cwd}\n`) : gone())); // alone: main.js's root lookup
   }
   if (a[0] === "rev-parse" && a.includes("MERGE_HEAD")) return holdable("merge", () => (world.merging[cwd] ? ok("m123\n") : no()));
-  if (a[0] === "rev-parse" && a.includes("--git-path")) return no();
+  if (a[0] === "rev-parse" && a.includes("--git-path")) return world.mergeMsg[cwd] ? ok(`${cwd}/.git/MERGE_MSG\n`) : no();
   if (a[0] === "rev-parse") return ok("abc123\n");
   if (a[0] === "diff") return ok("");
   if (a[0] === "status") {

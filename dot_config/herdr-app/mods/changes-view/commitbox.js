@@ -52,6 +52,19 @@ export function commitRequest({ message, staged, merging, conflicts, root, busy,
   return loading || writing ? "wait" : "commit";
 }
 
+// What stays in the message box once a commit has gone through. `pressed` is the box's text at the
+// press (what was committed); `box` is its text now. Spaces round the committed text don't count.
+// Unchanged, it is cleared. Text typed on from a new line after it stays, without the part that
+// was committed and the blank lines between. Anything else (replaced, edited in the middle, part
+// deleted, carried on along the same line) is Phil's next message, or can't be told apart from
+// one: the box is left exactly as it is. (Known limit: a new message whose first lines are the
+// whole committed one loses them.)
+export function leftInBox(pressed, box) {
+  const done = pressed.trim(), now = box.trimStart(), rest = now.slice(done.length);
+  if (now.trim() === done) return "";
+  return now.startsWith(done) && /^[ \t]*\r?\n/.test(rest) ? rest.replace(/^([ \t]*\r?\n)+/, "") : box;
+}
+
 // A refresh has finished and a commit is queued: every Commit is, so it never runs on the boxes
 // alone (they may be behind git: a write from before a folder switch, a viewer hunk, a terminal).
 // `state` is commitRequest's answer now; `confirmed` says git's answer comes from a read that
@@ -67,10 +80,13 @@ export function queuedCommit({ sameVisit, loading, state, confirmed, stagedThen,
   return stagedThen === stagedNow ? "commit" : "changed";
 }
 
-// What's staged, to compare across a wait: each staged or part-staged file with its state.
+// What's staged, to compare across a wait: each staged or part-staged file with its state, and
+// whether a merge is in progress (the commit would be a merge commit, with the merge's message;
+// not which merge: one replaced by another meanwhile would pass, if nothing staged differs).
 // (A hunk staged on a file that stays part-staged doesn't show here; that needs the index.)
-export function stagedSnapshot(files) {
-  return files.filter((f) => f.stage === "staged" || f.stage === "partial").map((f) => `${f.path}\t${f.stage}`).sort().join("\n");
+export function stagedSnapshot(files, merging = false) {
+  const staged = files.filter((f) => f.stage === "staged" || f.stage === "partial").map((f) => `${f.path}\t${f.stage}`).sort().join("\n");
+  return merging ? `${staged}\n\tmerging` : staged;
 }
 
 // The note when a queued commit doesn't run (queuedCommit's outcome), with the real reason.

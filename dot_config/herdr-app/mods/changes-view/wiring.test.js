@@ -24,8 +24,9 @@ const { runtime } = await import("./testing/gpui.js");
 // short would show as a test finding a read or a commit "not yet" done that then passes when re-run.
 const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r)); };
 // A sidebar showing folder /A (or the first repo), loaded, with "msg" typed in the box.
-async function boot(repos, { merging, machine = null } = {}) {
-  reset(repos); world.machine = machine; if (merging) world.merging[world.cwd] = true;
+// repos null: the test has set the world up itself (reset) and it is left as it is.
+async function boot(repos, { merging, machine = null, message = "msg" } = {}) {
+  if (repos) reset(repos); world.machine = machine; if (merging) world.merging[world.cwd] = true;
   const rt = runtime(), c = new Changes();
   c.dirStates = new Map(); // render fills this (stage() hands it to the stage log); nothing renders here
   rt.call((cx) => c.init({}, cx)); await settle();
@@ -46,7 +47,7 @@ async function boot(repos, { merging, machine = null } = {}) {
       if (!readFailed) assert.equal(c.error ?? null, null, "no read failed");
     },
   };
-  ui.type("msg");
+  if (message !== null) ui.type(message);
   world.log.length = 0;
   return ui;
 }
@@ -393,4 +394,159 @@ test("the folder stops being a repository before the press is read: refused with
   assert.equal(commits().length, 0); assert.equal(ui.committing(), false);
   assert.match(ui.c.note, /Not committed: this folder is no longer a git repository/);
   ui.done({ readFailed: true });
+});
+
+// The message is the one in the box at the press (dotfiles#65 follow-up A1).
+test("text typed while the commit waits is not committed, and stays in the box", async () => {
+  const ui = await boot(two()); ui.type("fix the thing");
+  world.hold.add("status"); ui.press(); await settle();
+  ui.type("fix the thing\n\nand the next idea");
+  world.hold.clear(); release("status"); await settle();
+  assert.deepEqual(commits().map((l) => l.message), ["fix the thing"]);
+  assert.equal(ui.c.message, "and the next idea"); assert.equal(ui.c.input.value(), "and the next idea");
+  ui.done();
+});
+
+test("text typed while git commit itself runs stays too", async () => {
+  const ui = await boot(two()); ui.type("fix the thing");
+  world.hold.add("commit"); ui.press(); await settle();
+  ui.type("something else entirely"); const sets = ui.c.input.sets;
+  release("commit"); await settle();
+  assert.deepEqual(commits().map((l) => l.message), ["fix the thing"]);
+  assert.equal(ui.c.input.value(), "something else entirely");
+  assert.equal(ui.c.input.sets, sets, "a box left whole isn't rewritten under Phil's typing");
+  ui.done();
+});
+
+test("the box emptied while the commit waits: the press still stands, with its message", async () => {
+  const ui = await boot(two()); ui.type("fix the thing");
+  world.hold.add("status"); ui.press(); await settle();
+  ui.type("");
+  world.hold.clear(); release("status"); await settle();
+  assert.deepEqual(commits().map((l) => l.message), ["fix the thing"]);
+  assert.equal(ui.c.input.value(), "");
+  ui.done();
+});
+
+test("a refused commit leaves the box as it is now, typed text included", async () => {
+  const ui = await boot(two()); ui.type("fix the thing");
+  world.fail.add("commit"); ui.press(); ui.type("fix the thing, better"); await settle();
+  assert.equal(commits().length, 0);
+  assert.equal(ui.c.input.value(), "fix the thing, better");
+  ui.done();
+});
+
+test("Phil left the folder while git commit ran: its draft keeps only what he typed after the press", async () => {
+  const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, "/B": { "z.js": " M" } }); ui.type("fix the thing");
+  world.hold.add("commit"); ui.press(); await settle();
+  ui.type("fix the thing\nnext");
+  await ui.go("/B"); assert.equal(ui.c.input.value(), "");
+  release("commit"); await settle();
+  assert.deepEqual(commits().map((l) => [l.cwd, l.message]), [["/A", "fix the thing"]]);
+  assert.equal(ui.c.input.value(), "", "the other folder's box is untouched");
+  await ui.go("/A");
+  assert.equal(ui.c.input.value(), "next");
+  ui.done();
+});
+
+test("Phil left the folder while git commit ran, having typed nothing: no stale draft comes back", async () => {
+  const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, "/B": { "z.js": " M" } }); ui.type("fix the thing");
+  world.hold.add("commit"); ui.press(); await settle();
+  await ui.go("/B"); release("commit"); await settle(); await ui.go("/A");
+  assert.equal(ui.c.input.value(), "");
+  ui.done();
+});
+
+test("a merge that ended while the commit waited: its message isn't used for an ordinary commit", async () => {
+  const ui = await boot(two(), { merging: true });
+  world.hold.add("status"); ui.press(); await settle();
+  world.merging["/A"] = false; // git merge --quit elsewhere: the index is as it was, the merge is gone
+  world.hold.clear(); release("status"); await settle();
+  assert.equal(commits().length, 0);
+  assert.match(ui.c.note, /what's staged changed/);
+  ui.done();
+});
+
+test("Phil moved to another folder just as git commit finished: the committed message doesn't come back as a draft", async () => {
+  const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, "/B": { "z.js": " M" } });
+  await ui.go("/B"); await ui.go("/A"); ui.type("fix the thing"); // both folders' roots are known
+  world.hold.add("commit"); ui.press(); await settle();
+  world.cwd = "/B"; // moved; the panel catches up in the refresh that ends the commit
+  release("commit"); await settle(); await ui.go("/B"); await ui.go("/A");
+  assert.equal(commits().length, 1);
+  assert.equal(ui.c.input.value(), "");
+  ui.done();
+});
+
+test("Phil left the folder and came back while git commit ran: the committed message is cleared from the box", async () => {
+  const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, "/B": { "z.js": " M" } }); ui.type("fix the thing");
+  world.hold.add("commit"); ui.press(); await settle();
+  await ui.go("/B"); await ui.go("/A");
+  assert.equal(ui.c.input.value(), "fix the thing", "back, and the commit still runs");
+  ui.type("fix the thing\nnext");
+  release("commit"); await settle();
+  assert.equal(commits().length, 1);
+  assert.equal(ui.c.input.value(), "next"); assert.equal(ui.c.message, "next");
+  await ui.go("/B"); await ui.go("/A");
+  assert.equal(ui.c.input.value(), "next");
+  ui.done();
+});
+
+test("a merge that started while the commit waited: refused, not committed as a merge", async () => {
+  const ui = await boot(two());
+  world.hold.add("status"); ui.press(); await settle();
+  world.merging["/A"] = true;
+  world.hold.clear(); release("status"); await settle();
+  assert.equal(commits().length, 0);
+  assert.match(ui.c.note, /what's staged changed/);
+  ui.done();
+});
+
+test("a merge commit with git's own message: text typed on during the wait is still there after the merge is over", async () => {
+  reset(two()); world.merging["/A"] = true; world.mergeMsg["/A"] = "Merge branch 'x'\n# a comment\n";
+  const ui = await boot(null, { message: null }); // the empty box is offered git's message
+  assert.equal(ui.c.input.value(), "Merge branch 'x'");
+  world.hold.add("status"); ui.press(); await settle();
+  ui.type("Merge branch 'x'\nnext");
+  world.hold.clear(); release("status"); await settle();
+  assert.deepEqual(commits().map((l) => [l.message, l.merge]), [["Merge branch 'x'", true]]);
+  assert.equal(ui.c.input.value(), "next");
+  ui.done();
+});
+
+test("a key pressed just as the commit ends, before the box has told the view: it isn't overwritten", async () => {
+  const ui = await boot(two()); ui.type("fix the thing");
+  world.hold.add("commit"); ui.press(); await settle();
+  ui.type("fix the thing\nnext"); ui.c.input.set_value("fix the thing\nnext!"); // no change event yet for the "!"
+  release("commit"); await settle();
+  assert.equal(ui.c.input.value(), "next!"); assert.equal(ui.c.message, "next!");
+  ui.done();
+});
+
+test("a second press while the first still waits is ignored, even with the message edited: the first press's message is committed", async () => {
+  const ui = await boot(two()); ui.type("one");
+  world.hold.add("status"); ui.press(); await settle();
+  ui.type("two"); ui.press(); await settle();
+  world.hold.clear(); release("status"); await settle();
+  assert.deepEqual(commits().map((l) => l.message), ["one"]);
+  assert.equal(ui.c.input.value(), "two"); assert.equal(ui.c.note, null);
+  ui.done();
+});
+
+test("git refuses the commit after Phil left the folder and came back: the reason is shown", async () => {
+  const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, "/B": { "z.js": " M" } });
+  world.hold.add("commit"); world.fail.add("commit"); ui.press(); await settle();
+  await ui.go("/B"); await ui.go("/A");
+  release("commit"); await settle();
+  assert.match(ui.c.note, /^Commit failed: 1Password/); assert.equal(ui.c.input.value(), "msg");
+  ui.done();
+});
+
+test("the committed message is the box's own text at the press, trimmed, even if the box hasn't told the view of the last key", async () => {
+  const ui = await boot(two()); ui.type("  fix the thin");
+  ui.c.input.set_value("  fix the thing \n"); // no change event yet for the last keys
+  ui.press(); await settle();
+  assert.deepEqual(commits().map((l) => l.message), ["fix the thing"]);
+  assert.equal(ui.c.input.value(), "");
+  ui.done();
 });

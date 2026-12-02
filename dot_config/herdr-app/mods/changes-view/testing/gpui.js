@@ -7,7 +7,8 @@ export const Textarea = { new: el }, Scrollbar = { vertical: el };
 export const ScrollHandle = { new: () => ({ scroll_to_item() {} }) };
 export const TextareaState = { new: () => {
   let value = ""; const handlers = {};
-  return { set_auto_grow() {}, focus() {}, on(name, fn) { handlers[name] = fn; }, set_value(v) { value = v; }, value: () => value,
+  // sets: how often the view replaced the text (set_value), which in the app may move the caret.
+  return { sets: 0, set_auto_grow() {}, focus() {}, on(name, fn) { handlers[name] = fn; }, set_value(v) { value = v; this.sets++; }, value: () => value,
     emit(name, e, cx) { handlers[name]?.(e, cx); } };
 } };
 
