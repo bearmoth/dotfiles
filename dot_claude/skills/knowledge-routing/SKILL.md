@@ -71,8 +71,9 @@ de-specification (see below).
 
 User-triggered only. Two queues, same session:
 
-**The eos queue** (`eos-queue list` — this machine's session-end entries,
-ADR-0009). This is the fan-out routine. For each entry, oldest first:
+**The eos queue** (`eos-queue list` — this machine's queued entries,
+ADR-0009; the Stop hook stopped feeding it on 2026-12-02, so it holds only
+older or hand-added entries). This is the fan-out routine. For each entry, oldest first:
 
 - `work-record` → the Journal ledger: `log/YYYY-MM-DD <machine>.md` (date and
   machine from the *entry*, never from today or this host — that's what makes
