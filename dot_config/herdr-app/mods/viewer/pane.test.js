@@ -149,3 +149,21 @@ test("watchItem: called with no fault handler it refuses at once, rather than sw
   assert.throws(() => watchItem(h.cx, { kind: "file", root: "/r" }, { exec, watchFolder: f.watchFolder }, () => true, () => {}), /onFault/);
   assert.deepEqual(f.watched, []);
 });
+
+test("watchItem: a start-up fault after the pane has moved on is not reported in the file it shows now", async () => {
+  const h = host(), f = folders(), faults = [];
+  let live = true;
+  // git answers with nothing usable, and by then the pane shows another file.
+  const odd = async () => { live = false; return { code: 0 }; };
+  watchItem(h.cx, linked, { exec: odd, watchFolder: f.watchFolder }, () => live, () => {}, (e) => faults.push(String(e)));
+  h.end(); await settle();
+  assert.deepEqual(faults, []); assert.deepEqual(f.watched, []);
+});
+
+test("watchItem: a diff's reload that throws is reported like a file's (through its git dir watch too)", async () => {
+  const h = host(), f = folders(), faults = [];
+  watchItem(h.cx, linked, { exec, watchFolder: f.watchFolder }, () => true, () => { throw new Error("boom"); }, (e, cx) => { cx.notify(); faults.push(String(e)); });
+  h.end(); await settle();
+  f.fire("/main/.git/worktrees/wt", ["/main/.git/worktrees/wt/index"]); await settle();
+  assert.deepEqual(faults, ["Error: boom"]);
+});

@@ -51,7 +51,9 @@ export function watcher(watchFolder, path) {
         try { onChange(batch); } catch (e) {
           if (!onFault) throw e;
           // A report that itself throws is dropped: rethrowing would end the watch, and herdr
-          // would swallow it with the task anyway. (The tests' cx records a dead one being used.)
+          // would swallow it with the task anyway. (Each mod's tests make a report with a dead cx
+          // fail.) Only a throw as onChange is called is caught here; an async onChange's later
+          // error would not be.
           try { onFault(e); } catch { /* keep watching */ }
         }
       }

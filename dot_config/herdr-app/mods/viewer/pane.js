@@ -64,7 +64,7 @@ export function watchItem(cx, it, { exec, watchFolder }, live, onChange, onFault
       if (!live()) return;
       start(cx, it.root, gitDir);
       if (extra) start(cx, extra, gitDir);
-    } catch (e) { onFault(e, cx); }
+    } catch (e) { if (live()) onFault(e, cx); }
   });
   return watches;
 }
