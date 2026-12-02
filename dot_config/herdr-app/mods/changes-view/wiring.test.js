@@ -594,9 +594,9 @@ test("a conflicted file past the 1,000th is still listed with the conflicts, and
 
 test("exactly 1,000 files all get a row and nothing is said; one more and the notice shows", async () => {
   let ui = await boot({ "/A": many(1000) });
-  assert.equal(rowsOf(ui.c.tree), 1000); assert.equal(ui.c.limited, false);
+  assert.equal(rowsOf(ui.c.tree), 1000); assert.equal(ui.c.limited, false); ui.done();
   ui = await boot({ "/A": many(1001) });
-  assert.equal(rowsOf(ui.c.tree), 1000); assert.equal(ui.c.limited, true);
+  assert.equal(rowsOf(ui.c.tree), 1000); assert.equal(ui.c.limited, true); ui.done();
   ui = await boot({ "/A": { ...many(1001), "f0500.js": "UU" } }); // a conflict has its own group, not one of the 1,000 rows
   assert.equal(rowsOf(ui.c.tree), 1000); assert.equal(ui.c.files.length, 1001); assert.equal(ui.c.limited, false);
   ui.done();

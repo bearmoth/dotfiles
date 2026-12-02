@@ -388,7 +388,7 @@ then hand-tested by Phil on the combined branch (lazygit, an agent's worktree, a
   git call: `git status` already listed them. Known limits, none measured in the app. The work
   now grows with the whole list: at 50,000 files, in node without its JIT (the nearest stand-in
   for the app's interpreter), rebuilding the list and tree takes about 60 to 80 ms on every
-  refresh, click and viewer signal, a repaint's own walks 12 ms, a commit press about 50 ms, and
+  refresh, click and viewer signal, a repaint's own walks 12 ms, a commit press 10 to 50 ms, and
   the stage log about 115 ms per bulk write (it goes with dotfiles#99). And a bulk write that has
   to leave a conflict out names every other file one by one, which past roughly 20,000 files is
   more than one command line holds, so that write fails and its ticks are dropped (the exact
