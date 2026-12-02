@@ -562,6 +562,8 @@ test("the press's read fails while the focus has moved to a folder not looked up
   ui.done({ readFailed: true });
 });
 
+// (Both orders refuse when the older read lands: the press's own refresh stopped at the unknown
+// root. Kept for the second order, where the root is known again by the time the note is written.)
 test("a press during a folder lookup with an older read still running: the lookup is the reason, whichever lands first", async () => {
   for (const first of ["root", "status"]) {
     const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, [`/looked-up-${first}`]: { "c.js": "M " } });
@@ -595,7 +597,7 @@ test("the focus moves to a folder not looked up yet after the press, and no read
   const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, "/looked-up-later": { "c.js": "M " } });
   world.hold.add("status"); ui.refresh(); await settle(); // an older read, in flight
   ui.press(); await settle(); // the root is known: it waits for a read begun after the older one
-  world.hold.add("root"); world.cwd = "/looked-up-later";
+  world.hold.add("root"); world.cwd = "/looked-up-later"; // (its lookup stays held for good: no other test may use this folder)
   release("status"); await settle(); // the older read lands; the next can't start
   assert.equal(commits().length, 0);
   assert.equal(ui.c.note, "Not committed: git wasn't read, because the folder in focus was being looked up. Try again.");
