@@ -5,6 +5,7 @@
 // - no rendering, focus, real git or real timing (testing/herdr.js says what the fake git models);
 // - the viewer's signals are handed to heard() by hand: render's reading of the shared values
 //   (since(), the timer that calls heard) and the viewer's own signal shape aren't exercised;
+// - ui.committing() restates render's own expression for the button, so it can drift from render;
 // - every fake folder is its own repo root, so mixing up a folder and its root wouldn't show;
 // - main.js keeps module state (the folder roots it has looked up) across the tests in this file.
 import { test } from "node:test";
@@ -36,7 +37,11 @@ async function boot(repos, { merging } = {}) {
     hear(starts, ends) { rt.call((cx) => c.heard(starts, ends, cx)); },
     reads: () => world.log.filter((l) => l.cmd === "status").length,
     committing: () => c.busy || c.queuedHere(), // what render shows as "Committing…"
-    done() { assert.deepEqual(rt.errors.map(String), [], "no error in a spawned task"); },
+    // readFailed: the test made a read fail, so the panel's own error line is expected.
+    done({ readFailed = false } = {}) {
+      assert.deepEqual(rt.errors.map(String), [], "no error in a spawned task");
+      if (!readFailed) assert.equal(c.error ?? null, null, "no read failed");
+    },
   };
   ui.type("msg");
   world.log.length = 0;
@@ -61,7 +66,7 @@ test("the read after the press fails: nothing is committed on what the boxes sho
   assert.equal(commits().length, 0);
   assert.match(ui.c.note, /Not committed: git couldn't be read/);
   assert.equal(ui.c.message, "msg"); assert.equal(ui.committing(), false);
-  ui.done();
+  ui.done({ readFailed: true });
 });
 
 test("a read already running at the press doesn't count: the commit waits for one begun after it", async () => {
@@ -83,7 +88,7 @@ test("a read already running at the press lands, and the one begun after it fail
   world.fail.add("status"); release("status"); await settle(); // the old read lands; the re-read fails
   assert.equal(commits().length, 0, "the old read's answer is not a read since the press");
   assert.match(ui.c.note, /Not committed: git couldn't be read/);
-  ui.done();
+  ui.done({ readFailed: true });
 });
 
 test("the folder watch fires while the press's read is in flight: one more read decides", async () => {
@@ -167,7 +172,7 @@ test("a viewer write ends late in the read and the re-read fails: the stale read
   world.fail.add("status"); world.hold.clear(); release("merge"); await settle();
   assert.equal(commits().length, 0);
   assert.match(ui.c.note, /Not committed: git couldn't be read/);
-  ui.done();
+  ui.done({ readFailed: true });
 });
 
 test("switching folders while it waits drops the commit, and says so on return", async () => {
@@ -207,6 +212,7 @@ test("the same repo in another space: a stage still running from the first space
 
 test("a press when no read can start (the folder's root is still being looked up) is refused out loud", async () => {
   const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, "/C": { "c.js": "M " } });
+  // (This leaves /C's lookup held for good; no later test uses /C.)
   world.hold.add("root"); world.cwd = "/C"; // moved, and the panel hasn't caught up
   ui.press(); await settle();
   assert.equal(commits().length, 0);
@@ -254,4 +260,62 @@ test("a commit git refuses keeps the message and what's staged, and says why", a
   assert.equal(ui.c.message, "msg"); assert.equal(ui.c.input.value(), "msg");
   assert.equal(world.repos["/A"]["b.js"], "M ");
   ui.done();
+});
+
+// While git commit itself runs (a signing prompt can hold it for seconds).
+test("the folder watch fires while git commit runs: no read spans the commit", async () => {
+  const ui = await boot(two());
+  world.hold.add("commit"); ui.press(); await settle();
+  const reads = ui.reads(); fire("/A", ["/A/a.js"]); await settle();
+  assert.equal(ui.reads(), reads, "no read starts until the commit is over");
+  release("commit"); await settle();
+  assert.deepEqual(ui.c.files.map((f) => f.path), ["a.js"], "b.js is committed and gone from the list");
+  ui.done();
+});
+
+test("a stage click and a second press while git commit runs do nothing", async () => {
+  const ui = await boot(two());
+  world.hold.add("commit"); ui.press(); await settle();
+  ui.stage(["a.js"]); ui.press(); await settle();
+  release("commit"); await settle();
+  assert.deepEqual(world.log.map((l) => l.cmd), ["status", "commit", "status"]);
+  assert.equal(world.repos["/A"]["a.js"], " M"); assert.equal(ui.c.note, null, "and say nothing");
+  ui.done();
+});
+
+test("Phil left the folder while git commit ran: the other folder's box and note are left alone", async () => {
+  const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, "/B": { "z.js": " M" } });
+  world.hold.add("commit"); world.fail.add("commit"); ui.press(); await settle();
+  await ui.go("/B"); ui.type("other");
+  release("commit"); await settle();
+  assert.equal(ui.c.input.value(), "other"); assert.equal(ui.c.note, null, "A's failure isn't shown in B");
+  ui.done();
+});
+
+test("Phil left the folder while git commit ran, and it went through: its message isn't kept as a draft", async () => {
+  const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, "/B": { "z.js": " M" } });
+  world.hold.add("commit"); ui.press(); await settle();
+  await ui.go("/B"); ui.type("other");
+  release("commit"); await settle();
+  assert.equal(commits().length, 1); assert.equal(ui.c.input.value(), "other");
+  await ui.go("/A");
+  assert.equal(ui.c.input.value(), "");
+  ui.done();
+});
+
+test("two quick stage clicks, then a press: the writes run one at a time and one commit takes both", async () => {
+  const ui = await boot({ "/A": { "a.js": " M", "b.js": "M ", "c.js": " M" } });
+  world.hold.add("write"); ui.stage(["a.js"]); ui.stage(["c.js"]); ui.press(); await settle();
+  release("write"); await settle(); release("write"); await settle();
+  assert.equal(ui.c.note, null, "the second write waited for the first: no index.lock refusal");
+  assert.deepEqual(commits().map((l) => l.files), [["a.js", "b.js", "c.js"]]);
+  ui.done();
+});
+
+test("the folder stops being a repository before the press is read: refused with that reason, not left waiting", async () => {
+  const ui = await boot(two());
+  delete world.repos["/A"]; ui.press(); await settle();
+  assert.equal(commits().length, 0); assert.equal(ui.committing(), false);
+  assert.match(ui.c.note, /Not committed: this folder is no longer a git repository/);
+  ui.done({ readFailed: true });
 });

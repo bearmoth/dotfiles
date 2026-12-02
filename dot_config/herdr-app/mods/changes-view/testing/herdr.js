@@ -3,7 +3,8 @@
 // What it models, and what it doesn't:
 // - git as one map per folder, path -> porcelain XY. `status` reads that map when it is CALLED and
 //   can be held (a slow read in a big repo) or made to fail; `add` / `restore --staged` take an
-//   index lock and can be held or made to fail; `commit` can be made to fail;
+//   index lock (a second write while one is held is refused, as git does) and can be held or made
+//   to fail; `commit` can be held or made to fail, and takes each file's staged part;
 // - folders: every key of world.repos is its own repo root (so a folder and its root are never
 //   told apart); anything else is "not a repository";
 // - shared values, and folder watches that a test fires by hand (fire).
@@ -12,10 +13,10 @@ export const world = {};
 const store = new Map();
 export function reset(repos, cwd = Object.keys(repos)[0]) {
   store.clear();
-  Object.assign(world, { cwd, repos, hold: new Set(), held: { status: [], write: [], root: [], merge: [] }, space: "space", fail: new Set(), locks: {}, merging: {}, log: [], watchers: [] });
+  Object.assign(world, { cwd, repos, hold: new Set(), held: { status: [], write: [], root: [], merge: [], commit: [] }, space: "space", fail: new Set(), locks: {}, merging: {}, log: [], watchers: [] });
 }
 // Let the oldest held call of a kind answer: "status", "write" (add or unstage), "root" (the folder's
-// root lookup), "merge" (the MERGE_HEAD check, the last read of a refresh).
+// root lookup), "merge" (the MERGE_HEAD check, the last read of a refresh), "commit".
 export const release = (kind) => { const go = world.held[kind].shift(); if (!go) throw new Error(`nothing held: ${kind}`); go(); };
 export const commits = () => world.log.filter((l) => l.cmd === "commit" && l.ok);
 // The folder watch on `path` reports a batch of changed paths.
@@ -79,12 +80,14 @@ export async function exec(cmd, args, opts = {}) {
   }
   if (a[0] === "commit") {
     const message = a[a.indexOf("-m") + 1];
-    if (world.fail.has("commit")) { world.log.push({ cmd: "commit", cwd, message, ok: false }); return no("error: 1Password: agent returned an error\nfatal: failed to write commit object", 128); }
-    const files = stagedOf(repo);
-    world.log.push({ cmd: "commit", cwd, message, files, merge: Boolean(world.merging[cwd]), ok: true });
-    for (const p of files) delete repo[p];
-    world.merging[cwd] = false;
-    return ok();
+    return holdable("commit", () => {
+      if (world.fail.has("commit")) { world.log.push({ cmd: "commit", cwd, message, ok: false }); return no("error: 1Password: agent returned an error\nfatal: failed to write commit object", 128); }
+      const files = stagedOf(repo);
+      world.log.push({ cmd: "commit", cwd, message, files, merge: Boolean(world.merging[cwd]), ok: true });
+      for (const p of files) if (repo[p][1] === " ") delete repo[p]; else repo[p] = ` ${repo[p][1]}`; // a part-staged file keeps its unstaged part
+      world.merging[cwd] = false;
+      return ok();
+    });
   }
   return ok();
 }
