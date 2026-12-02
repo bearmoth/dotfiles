@@ -14,7 +14,12 @@ Load-bearing carve-outs:
 - Vaults are exempt entirely (vault != repo; commit-on-main is their
   designed write path; their safety regime is ADR-0002/0005).
 - A repo resolving to NO context is blocked loudly — a routing gap
-  surfacing itself, never a silent pass.
+  surfacing itself, never a silent pass — unless it sits under a temp
+  directory (/tmp, /var/tmp, $TMPDIR): that is a scratch repo, and it is
+  exempt. A repo under a temp directory that DOES resolve to a context (a
+  clone of an owned repo) keeps the default-branch rule. If eos-resolve
+  gives no answer at all, the command is blocked wherever the repo sits:
+  "could not ask" is never read as "no context".
 
 The command is parsed into simple commands (quotes, heredocs, `$(...)`,
 `&&`/`;`/`|` chains, `bash -c`) and only a segment that actually runs git is
@@ -26,8 +31,12 @@ resolves the target to X — the bypass this closes is `cd /other/repo &&
 git merge` slipping past as the session cwd. Quoted paths, `~`, and
 $HOME/${HOME} resolve statically; anything the hook cannot resolve
 statically (other variables, subshells, multiple cd hops) FAILS CLOSED for
-mutating commands, with a rephrase hint (`git -C`). Non-mutating commands
-are untouched.
+mutating commands, with a rephrase hint (`git -C`). Commands the hook
+classes as non-mutating (status, log, diff, rev-parse, ls-remote, worktree
+list, ...) are never inspected, whatever their path. `git branch` is
+recognised as a listing only in its common forms; other listing forms
+(`--sort x`, `--no-color`, `--column`, ...) are still vetted as branch
+creation.
 
 Fails soft on internal errors (never bricks Bash), but denials themselves
 are deterministic.
@@ -43,9 +52,15 @@ import time
 EOS = os.path.expanduser("~/.local/bin/eos-resolve")
 STATE = os.path.expanduser(os.environ.get("EOS_STATE", "~/.local/state/engineering-os"))
 
+# `git branch` forms that never create a branch: deletes and listings. The
+# last five imply --list (git-branch(1)), so the word after them is a commit
+# to filter by, not a new branch name.
 BRANCH_READONLY_RE = re.compile(
     r"-d|-D|--delete|--list|-l\b|--show-current|-a\b|--all|-r\b|-v"
+    r"|--contains|--no-contains|--merged|--no-merged|--points-at"
 )
+# Output-shaping flags: read-only only when no branch name follows.
+BRANCH_LISTING_FLAG_RE = re.compile(r"--(format|sort)=")
 ASSIGN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*$")
 REMOTE_NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*$")
@@ -312,9 +327,11 @@ def classify(inv):
         creating = ("-c", "-C", "--create", "--force-create")
         return "mutating" if args[:1] and args[0] in creating else None
     if sub == "branch":
-        if args and not BRANCH_READONLY_RE.match(args[0]):
-            return "mutating"
-        return None
+        if not args or BRANCH_READONLY_RE.match(args[0]):
+            return None
+        if all(BRANCH_LISTING_FLAG_RE.match(a) for a in args):
+            return None  # `git branch --format=...`: a listing, no name given
+        return "mutating"
     if sub in ("pull", "merge"):
         flags = [a for a in args if a.startswith("-")]
         if "--ff-only" in flags and all(f in FF_SAFE_FLAGS for f in flags):
@@ -491,15 +508,38 @@ def get_vaults():
         return []
 
 
+class ResolverError(Exception):
+    """eos-resolve gave no answer (missing, timed out, crashed, garbled)."""
+
+
 def get_context(path):
-    """Owning context of `path` (None if unresolved). Injectable."""
+    """Owning context of `path`, or None when eos-resolve answers that it
+    has none (exit 1 with its JSON on stdout). Raises ResolverError when
+    eos-resolve does not answer: that is not "no context". Injectable."""
     try:
         r = subprocess.run(
             [EOS, "context", "--json", path], capture_output=True, text=True, timeout=15
         )
-        return json.loads(r.stdout).get("context")
-    except (ValueError, OSError, subprocess.TimeoutExpired):
-        return None
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise ResolverError(str(e))
+    if r.returncode not in (0, 1):
+        raise ResolverError("exit %d" % r.returncode)
+    try:
+        data = json.loads(r.stdout)
+    except ValueError:
+        raise ResolverError("exit %d with no JSON" % r.returncode)
+    if not isinstance(data, dict):
+        raise ResolverError("unexpected JSON")
+    return data.get("context")
+
+
+def scratch_roots():
+    """Temp directories, where a repo with no context is a throwaway rather
+    than a routing gap. Exactly /tmp, /var/tmp and $TMPDIR. Injectable."""
+    roots = {"/tmp", "/var/tmp"}
+    if os.environ.get("TMPDIR"):
+        roots.add(os.environ["TMPDIR"])
+    return {os.path.realpath(r) for r in roots}
 
 
 def check(inv, kind, command, cwd, session):
@@ -531,9 +571,27 @@ def check(inv, kind, command, cwd, session):
         if own_root and os.path.realpath(own_root) == repo_root:
             return False
 
-    # A repo resolving to no context is a routing gap — block loudly.
-    resolved = get_context(repo_root)
+    # A repo resolving to no context is a routing gap — block loudly. The
+    # exception is a scratch repo under a temp directory: nothing owns it,
+    # so there is no mirror to protect and nothing to register. (An owned
+    # clone there resolves through its remote and is vetted below.) When
+    # eos-resolve gives no answer the repo may be either, so it is blocked.
+    try:
+        resolved = get_context(repo_root)
+    except ResolverError as e:
+        deny(
+            f"Git guardrail: could not ask eos-resolve which context owns "
+            f"{repo_root} ({e}), so this mutating git command is blocked. "
+            f"Run `eos-resolve context {repo_root}` to see the failure, fix "
+            "it, then retry.",
+            session,
+            {"target": repo_root, "reason": "resolver-failed"},
+        )
+        return True
     if not resolved:
+        if any(repo_root == r or repo_root.startswith(r + os.sep)
+               for r in scratch_roots()):
+            return False
         deny(
             f"Git guardrail: {repo_root} resolves to no context — a routing "
             "gap, not a permission to proceed. Add an ownership pattern or "

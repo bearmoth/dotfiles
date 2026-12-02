@@ -54,7 +54,11 @@ The hook parses the command, so only git actually being run is checked, never wo
 Vaults
 are exempt (vault ≠ repo — commit-on-main is their designed write path).
 An unresolvable repo is blocked loudly: fix the registry
-(registry-maintenance), don't work around it.
+(registry-maintenance), don't work around it. A scratch repo under a temp
+directory (`/tmp`, `/var/tmp`, `$TMPDIR`) with no context is exempt.
+Read-only git (status, log, diff, ...) is not checked, with one caveat:
+`git branch` counts as a listing only in its common forms, so an unusual
+one (`--no-color`, `--column`, `--sort x`) can still be blocked on a mirror.
 
 ## Cleanup sweep (user-triggered only)
 
