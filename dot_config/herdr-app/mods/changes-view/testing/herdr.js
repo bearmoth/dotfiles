@@ -8,15 +8,16 @@
 // - folders: every key of world.repos is its own repo root (so a folder and its root are never
 //   told apart); anything else is "not a repository";
 // - shared values, and folder watches that a test fires by hand (fire).
-// It does not model rendering, focus, real timing, remote machines or git's own edge cases.
+// It does not model rendering, focus, real timing, remote machines or git's own edge cases
+// (a commit, for one, ignores the index lock a held write has taken; git would refuse it).
 export const world = {};
 const store = new Map();
 export function reset(repos, cwd = Object.keys(repos)[0]) {
   store.clear();
-  Object.assign(world, { cwd, repos, hold: new Set(), held: { status: [], write: [], root: [], merge: [], commit: [] }, space: "space", fail: new Set(), locks: {}, merging: {}, log: [], watchers: [] });
+  Object.assign(world, { cwd, repos, hold: new Set(), held: { status: [], write: [], root: [], top: [], merge: [], commit: [] }, space: "space", fail: new Set(), locks: {}, merging: {}, log: [], watchers: [] });
 }
 // Let the oldest held call of a kind answer: "status", "write" (add or unstage), "root" (the folder's
-// root lookup), "merge" (the MERGE_HEAD check, the last read of a refresh), "commit".
+// root lookup), "top" and "merge" (the first and the last read of a refresh), "commit".
 export const release = (kind) => { const go = world.held[kind].shift(); if (!go) throw new Error(`nothing held: ${kind}`); go(); };
 export const commits = () => world.log.filter((l) => l.cmd === "commit" && l.ok);
 // The folder watch on `path` reports a batch of changed paths.
@@ -52,8 +53,9 @@ export async function exec(cmd, args, opts = {}) {
   if (cmd !== "git") return ok();
   if (a[0] === "rev-parse" && a.includes("--show-toplevel")) {
     const both = a.includes("--absolute-git-dir");
-    if (!world.repos[cwd]) return no("fatal: not a git repository", 128);
-    return both ? ok(`${cwd}\n${cwd}/.git\n`) : holdable("root", () => ok(`${cwd}\n`)); // alone: main.js's root lookup
+    const gone = () => no("fatal: not a git repository", 128); // answered when released: the folder may have changed
+    return both ? holdable("top", () => (world.repos[cwd] ? ok(`${cwd}\n${cwd}/.git\n`) : gone()))
+      : holdable("root", () => (world.repos[cwd] ? ok(`${cwd}\n`) : gone())); // alone: main.js's root lookup
   }
   if (a[0] === "rev-parse" && a.includes("MERGE_HEAD")) return holdable("merge", () => (world.merging[cwd] ? ok("m123\n") : no()));
   if (a[0] === "rev-parse" && a.includes("--git-path")) return no();

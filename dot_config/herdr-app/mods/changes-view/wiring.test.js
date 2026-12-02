@@ -19,6 +19,7 @@ const { default: Changes } = await import("./main.js");
 const { world, reset, release, commits, fire } = await import("./testing/herdr.js");
 const { runtime } = await import("./testing/gpui.js");
 
+// Long enough for every chain of awaits in main.js to run out (a refresh is about ten deep).
 const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r)); };
 // A sidebar showing folder /A (or the first repo), loaded, with "msg" typed in the box.
 async function boot(repos, { merging } = {}) {
@@ -154,7 +155,7 @@ test("a viewer write ends while the read is in flight: that read is thrown away,
   ui.done();
 });
 
-test("a viewer write ends late in the read, after status has answered: still thrown away", async () => {
+test("a viewer write ends late in the read, after status has answered: the re-read sees it and the commit is refused", async () => {
   const ui = await boot({ "/A": { "a.js": "MM", "b.js": "M " } });
   world.hold.add("merge"); ui.press(); await settle();
   world.repos["/A"]["a.js"] = "M "; // the hunk staged the rest of a.js: status already read it as part-staged
@@ -184,6 +185,29 @@ test("switching folders while it waits drops the commit, and says so on return",
   await ui.go("/A");
   assert.equal(commits().length, 0);
   assert.match(ui.c.note, /Not committed: you switched folders/);
+  ui.done();
+});
+
+test("a slow read from the folder just left is not shown in the new folder, and doesn't end its loading", async () => {
+  const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, "/B": { "z.js": "M " } });
+  world.hold.add("status"); ui.refresh(); await settle(); // A's read, in flight
+  await ui.go("/B"); // B's own read is held behind it
+  const reads = ui.reads(); release("status"); await settle(); // A's read lands
+  assert.deepEqual(ui.c.files, [], "A's files aren't B's"); assert.equal(ui.c.loading, true, "B's read is still running");
+  assert.equal(ui.reads(), reads, "and A's read ending starts nothing in B");
+  world.hold.clear(); release("status"); await settle();
+  assert.deepEqual(ui.c.files.map((f) => f.path), ["z.js"]); assert.equal(ui.c.loading, false);
+  ui.done();
+});
+
+test("the folder just left turns out not to be a repository: the new folder isn't told so", async () => {
+  const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, "/B": { "z.js": "M " } });
+  world.hold.add("top"); ui.refresh(); await settle(); // A's read, held at its first step
+  delete world.repos["/A"]; await ui.go("/B");
+  release("top"); await settle(); // A's answer: not a repository
+  assert.equal(ui.c.error ?? null, null);
+  world.hold.clear(); release("top"); await settle();
+  assert.deepEqual(ui.c.files.map((f) => f.path), ["z.js"]);
   ui.done();
 });
 
