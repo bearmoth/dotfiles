@@ -363,8 +363,9 @@ then hand-tested by Phil on the combined branch (lazygit, an agent's worktree, a
 - **The stage log was temporary, and is gone** (removed by dotfiles#99). It recorded the screen
   against git before and after each write, in Phil's real repos, to catch the tick, untick, tick
   and "a different set of files" reports. This addendum first said it did so "without changing
-  the timing it measures". That overstated it: each write waited for the log's own read of git
-  first (capped at 2 s), inside the queue the writes run in, so every queued click paid for it.
+  the timing it measures". That overstated it: each write in a local repo waited for the log's
+  own read of git first (capped at 2 s); in the sidebar that wait sat inside the queue the writes
+  run in, so every queued click paid for it. (Remote repos were never read for the log.)
 
 ### Found in hand-testing
 - **A diff pane never watched its folder** when opened on screen, so lazygit's changes didn't
