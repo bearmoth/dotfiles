@@ -50,7 +50,9 @@ export function watcher(watchFolder, path) {
         if (!live) break;
         try { onChange(batch); } catch (e) {
           if (!onFault) throw e;
-          try { onFault(e); } catch { /* the report itself failed: nothing more to tell, keep watching */ }
+          // A report that itself throws is dropped: rethrowing would end the watch, and herdr
+          // would swallow it with the task anyway. (The tests' cx records a dead one being used.)
+          try { onFault(e); } catch { /* keep watching */ }
         }
       }
     },

@@ -38,8 +38,10 @@ export function overlayRows(count, rowHeight, top, viewport) {
 // herdr's exec and watchFolder are passed in. live() is false once the pane shows something else;
 // onChange(cx) reloads; onFault(error, cx) is told when that reload throws, or when starting a
 // diff's watches does (bugs, which the spawned task would otherwise swallow; the stale-cx bug was
-// the second kind). Not told once the pane shows something else. Returns the watches, for stop().
+// the second kind), with a cx it can use. Not told once the pane shows something else. onFault
+// is required: without one a fault would vanish again. Returns the watches, for stop().
 export function watchItem(cx, it, { exec, watchFolder }, live, onChange, onFault) {
+  if (typeof onFault !== "function") throw new TypeError("watchItem needs onFault: a reload that throws must be reported");
   const watches = [];
   if (it.on) return watches;
   // Each cx is the one its callback was handed: a cx kept past the call that gave it throws, and a
@@ -62,7 +64,7 @@ export function watchItem(cx, it, { exec, watchFolder }, live, onChange, onFault
       if (!live()) return;
       start(cx, it.root, gitDir);
       if (extra) start(cx, extra, gitDir);
-    } catch (e) { if (live()) onFault(e, cx); }
+    } catch (e) { onFault(e, cx); }
   });
   return watches;
 }
