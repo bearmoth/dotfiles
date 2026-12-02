@@ -71,3 +71,40 @@ export function watchItem(cx, it, { exec, watchFolder }, live, onChange, onFault
 
 // The header's line for a reload (or a watch start-up) that threw: the raw error, for reporting.
 export const reloadFailed = (e) => `Reload failed: ${String(e).replace(/^Error: /, "")}`;
+
+// A split key pressed in this pane (keys.json "mod:viewer": split-right, split-down). herdr gives a
+// split's new terminal the focused terminal's folder, and a mod pane has none, so it falls back
+// to the folder the space was made in, which may be another project entirely. So the pane opens
+// the terminal itself, beside it, in the root of what it shows (the repo root, inside a repo).
+// Returns the command to run ({ name, args }) or null: not a split, or another copy's to answer.
+//
+// The key was taken away from herdr's own split, so it must not go dead: wherever this can't be
+// sure, herdr's split runs instead. Shown copies of the mod may each hear the key, so exactly
+// one answers: the copy that owns the focused tab's viewer (shared "viewer.tabs": tab -> vid).
+// - Its pane is focused, it is the tab's only viewer pane, and it has a root: the terminal.
+// - Its pane is focused but there is no root (nothing shown), or the tab has two viewer panes
+//   (it can't tell which is its own): a plain split of the focused viewer pane.
+// - herdr reports some other pane of the tab, or none, as focused: herdr's own split, as it
+//   would have done without this.
+// - No copy owns the focused tab, and this copy is in no tab at all (it can't find its place):
+//   a plain split of the focused viewer pane. Several such copies would each split once.
+// Still dead: herdr hands the key to no shown copy, or reports no tab as focused, or the tab's
+// owner in the shared list is a copy that no longer exists. None has been seen in the app.
+export function splitCommand(command, { vid, item, tabs, panes, focused }) {
+  const place = { "split-right": "right", "split-down": "down" }[command];
+  const tab = focused?.tab;
+  if (!place || !tab) return null;
+  const owners = tabs ?? {}, viewers = (panes ?? []).filter((p) => p.mod === "viewer" && p.tab === tab);
+  const at = viewers.find((p) => p.pane === focused.pane);
+  const plain = (pane) => ({ name: "pane.split", args: { direction: place, ...(pane ? { pane } : {}) } });
+  if (owners[tab] === vid) {
+    if (!at) return plain();
+    return viewers.length === 1 && item?.root ? { name: "terminal.open", args: { folder: item.root, place } } : plain(at.pane);
+  }
+  const lost = !Object.values(owners).includes(vid);
+  return lost && at && owners[tab] === undefined ? plain(at.pane) : null;
+}
+
+// The header's line for a key command that threw: a split herdr refused (say, the folder is gone),
+// or anything else. The raw error, for reporting.
+export const commandFailed = (command, e) => `${command.startsWith("split-") ? "Split" : "Key command"} failed: ${String(e).replace(/^Error: /, "")}`;

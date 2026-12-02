@@ -1,7 +1,8 @@
 // node --test mods/viewer  (pure helpers only)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loads, clampScroll, overlayRows, watchItem, reloadFailed } from "./pane.js";
+import { readFileSync } from "node:fs";
+import { loads, clampScroll, overlayRows, watchItem, reloadFailed, splitCommand, commandFailed } from "./pane.js";
 
 test("loads: one that finishes after a later one was used is thrown away", () => {
   const l = loads();
@@ -167,3 +168,75 @@ test("watchItem: a diff's reload that throws is reported like a file's (through 
   f.fire("/main/.git/worktrees/wt", ["/main/.git/worktrees/wt/index"]); await settle();
   assert.deepEqual(faults, ["Error: boom"]);
 });
+
+// A split from the diff pane (dotfiles#65 C16): herdr starts a split's terminal in the folder the
+// space was made in when the pane split is a mod's, so the viewer opens the terminal itself.
+const here = {
+  vid: "v1", item: { kind: "diff", root: "/repo", rel: "a.js", on: null },
+  tabs: { t1: "v1", t2: "v2" },
+  panes: [{ pane: "p-term", tab: "t1", cwd: "/elsewhere" }, { pane: "p-view", tab: "t1", mod: "viewer" }, { pane: "p-other", tab: "t2", mod: "viewer" }],
+  focused: { pane: "p-view", tab: "t1" },
+};
+
+test("splitCommand: a split from the focused diff pane opens a terminal beside it, in the repo it shows", () => {
+  assert.deepEqual(splitCommand("split-down", here), { name: "terminal.open", args: { folder: "/repo", place: "down" } });
+  assert.deepEqual(splitCommand("split-right", here), { name: "terminal.open", args: { folder: "/repo", place: "right" } });
+});
+
+test("splitCommand: one copy answers, the one that owns the focused tab's viewer", () => {
+  assert.equal(splitCommand("split-down", { ...here, vid: "v2" }), null, "another tab's viewer: t1's answers");
+  assert.equal(splitCommand("split-down", { ...here, focused: null }), null, "nothing is focused");
+  assert.equal(splitCommand("split-down", { ...here, focused: { pane: "p-x", tab: null } }), null, "no tab to go by");
+});
+
+test("splitCommand: with no root to give it splits its own pane as herdr would", () => {
+  assert.deepEqual(splitCommand("split-down", { ...here, item: null }), { name: "pane.split", args: { direction: "down", pane: "p-view" } });
+  assert.deepEqual(splitCommand("split-right", { ...here, item: { kind: "file", rel: "a.js" } }), { name: "pane.split", args: { direction: "right", pane: "p-view" } }, "an item with no root");
+});
+
+// The key was taken from herdr's own split, so wherever the viewer can't be sure, herdr's split runs.
+test("splitCommand: herdr says another pane of this tab (or none) is focused: herdr's own split, of whatever it has focused", () => {
+  assert.deepEqual(splitCommand("split-down", { ...here, focused: { pane: "p-term", tab: "t1" } }), { name: "pane.split", args: { direction: "down" } });
+  assert.deepEqual(splitCommand("split-right", { ...here, focused: { pane: null, tab: "t1" } }), { name: "pane.split", args: { direction: "right" } });
+});
+
+test("splitCommand: two viewer panes in one tab: it can't tell which is its own, so it splits the focused one plainly", () => {
+  const two = { ...here, panes: [...here.panes, { pane: "p-view2", tab: "t1", mod: "viewer" }] };
+  assert.deepEqual(splitCommand("split-down", { ...two, focused: { pane: "p-view2", tab: "t1" } }), { name: "pane.split", args: { direction: "down", pane: "p-view2" } });
+  assert.deepEqual(splitCommand("split-down", two), { name: "pane.split", args: { direction: "down", pane: "p-view" } }, "never a terminal in what may be the other pane's folder");
+});
+
+test("splitCommand: a copy that is in no tab it knows of splits the focused viewer pane, if no copy owns that tab", () => {
+  const lost = { ...here, vid: "v9", tabs: { t2: "v2" } };
+  assert.deepEqual(splitCommand("split-down", lost), { name: "pane.split", args: { direction: "down", pane: "p-view" } });
+  assert.deepEqual(splitCommand("split-down", { ...lost, tabs: undefined }), { name: "pane.split", args: { direction: "down", pane: "p-view" } });
+  assert.equal(splitCommand("split-down", { ...lost, tabs: { t1: "v1", t2: "v2" } }), null, "t1's viewer has an owner: that copy answers");
+  assert.equal(splitCommand("split-down", { ...lost, focused: { pane: "p-term", tab: "t1" } }), null, "a terminal is focused: not a lost copy's business");
+  assert.equal(splitCommand("split-down", { ...here, vid: "v2", tabs: { t2: "v2" } }), null, "a copy that has a tab of its own leaves other tabs alone");
+});
+
+test("splitCommand: other commands are not its business", () => {
+  assert.equal(splitCommand("focus", here), null);
+  assert.equal(splitCommand("split-up", here), null);
+});
+
+test("splitCommand: every viewer command keys.json binds is one it answers", () => {
+  // The chezmoi template in the repo; the rendered keys.json where the mods are deployed.
+  const read = (name) => { try { return readFileSync(new URL(`../../${name}`, import.meta.url), "utf8"); } catch { return null; } };
+  const keys = read("keys.json.tmpl") ?? read("keys.json");
+  assert.notEqual(keys, null, "keys.json(.tmpl) is beside mods/");
+  const bound = [...keys.matchAll(/"viewer\.([a-z-]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(bound.sort(), ["split-down", "split-right"]);
+  for (const c of bound) assert.notEqual(splitCommand(c, here), null, c);
+  // In the viewer's own section, and on the very keys that split that way everywhere else.
+  assert.ok(keys.includes('"mod:viewer": {'), "the section herdr reads for this mod");
+  const viewerKeys = [...keys.matchAll(/^\s*("[^"]+"): "viewer\.split-(right|down)"/gm)];
+  assert.equal(viewerKeys.length, 2);
+  for (const [, key, way] of viewerKeys) assert.ok(keys.includes(`${key}: "pane.split:${way}"`), `${key} splits ${way} in the global section too`);
+});
+
+test("commandFailed: a refused split is named as one; any other key command isn't", () => {
+  assert.equal(commandFailed("split-down", new Error("terminal.open: no such folder")), "Split failed: terminal.open: no such folder");
+  assert.equal(commandFailed("focus", new Error("boom")), "Key command failed: boom");
+});
+

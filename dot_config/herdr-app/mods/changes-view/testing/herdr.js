@@ -11,15 +11,15 @@
 // - shared values, and folder watches that a test fires by hand (fire).
 // - a remote machine only as a name: spaces()[0].machine (world.machine), logged as `on` with
 //   each git call, so a test can check where a command was sent;
-// - checking() is true, as under `herdr-app check`: init skips its command loop, the focus timer
-//   and the stage log's pruning.
+// - checking() is true by default, as under `herdr-app check`: init skips its command loop, the
+//   focus timer and the stage log's pruning (a test can turn it off and send key commands);
 // It does not model rendering, focus, real timing or git's own edge cases
 // (a commit, for one, ignores the index lock a held write has taken; git would refuse it).
 export const world = {};
 const store = new Map();
 export function reset(repos, cwd = Object.keys(repos)[0]) {
   store.clear();
-  Object.assign(world, { cwd, repos, hold: new Set(), held: { status: [], write: [], root: [], top: [], merge: [], commit: [], apply: [] }, space: "space", props: null, machine: null, fail: new Set(), locks: {}, merging: {}, mergeMsg: {}, inside: {}, log: [], watchers: [] });
+  Object.assign(world, { cwd, repos, hold: new Set(), held: { status: [], write: [], root: [], top: [], merge: [], commit: [], apply: [] }, space: "space", props: null, panes: null, focused: null, ran: [], checking: true, waiting: [], machine: null, fail: new Set(), locks: {}, merging: {}, mergeMsg: {}, inside: {}, log: [], watchers: [] });
 }
 // Let the oldest held call of a kind answer: "status", "write" (add or unstage), "root" (the folder's
 // root lookup), "top" and "merge" (the first and the last read of a refresh), "commit", "apply" (the
@@ -31,10 +31,18 @@ export const fire = (path, batch) => { const w = world.watchers.findLast((x) => 
 
 export const shared = (k) => store.get(k), setShared = (k, v) => { store.set(k, v); };
 export const spaces = () => [{ active: true, id: world.space, machine: world.machine, folder: world.cwd }];
-export const focused = () => ({ pane: "p1", tab: "t1", cwd: world.cwd });
-export const panes = () => [{ pane: "p1", tab: "t1", cwd: world.cwd }];
+// One terminal pane in one tab, unless a test sets world.panes / world.focused itself.
+export const focused = () => world.focused ?? { pane: "p1", tab: "t1", cwd: world.cwd };
+export const panes = () => world.panes ?? [{ pane: "p1", tab: "t1", cwd: world.cwd }];
 export const props = () => world.props, settings = () => ({ font_size: 11 });
-export const theme = () => ({}), run = () => {}, checking = () => true, nextCommand = () => new Promise(() => {});
+export const theme = () => ({});
+// checking() is true unless a test sets world.checking = false, which also lets the mod's key
+// command loop run: send(command) hands it the next one, as a key bound in keys.json would.
+export const checking = () => world.checking;
+export const nextCommand = () => new Promise((r) => { world.waiting.push(r); });
+export const send = (command) => { const next = world.waiting.shift(); if (!next) throw new Error("no command loop is waiting"); next(command); };
+// Commands the mod ran (herdr's run): kept in world.ran, not carried out. world.fail "run": it throws.
+export const run = (name, args) => { if (world.fail.has("run")) throw new Error(`${name}: no such folder`); world.ran.push({ name, args }); };
 // The only file there is to read: a merge's message (world.mergeMsg[folder]).
 export const readTextFile = async (path) => (path.endsWith("/.git/MERGE_MSG") ? world.mergeMsg[path.slice(0, -"/.git/MERGE_MSG".length)] ?? null : null), writeTextFile = async () => {};
 export function watchFolder(path) {
