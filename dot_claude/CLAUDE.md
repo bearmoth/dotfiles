@@ -33,8 +33,9 @@ UNRESOLVED, knowledge routing is off — fix the registry before routing.
 - The diary is never agent-written. Governance is per-vault ACLs over
   context × privacy (ADR-0008): cross-context reads of a `private` vault are
   denied; org-vault writes are same-context-only, else human-gated. Exposure
-  ratchets up only through that gate (taint hook backstops; don't launder
-  through subagents).
+  ratchets up only through that gate (no hook backstops this since the
+  session-taint gate was retired, so it is on you; don't launder through
+  subagents).
 
 ## Capture-worthy shapes (offer, don't insist)
 

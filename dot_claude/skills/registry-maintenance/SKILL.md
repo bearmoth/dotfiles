@@ -16,7 +16,7 @@ layer, then `chezmoi apply` re-renders both; verify with `eos-resolve`.
 
 Schema notes: roles are only `wiki`/`journal`, one vault per (context, role);
 `exposure` is `org`/`personal` per vault (who may see it) and `private` is a
-separate boolean (contents sensitive — governs the read ACL + taint); the two
+separate boolean (contents sensitive — governs the read ACL); the two
 are orthogonal (ADR-0008: personal ≠ private). A workplace context carries
 `span: {start, end}` (era — default
 subject for dated journal notes); `roleless:` vaults are visible but never
@@ -49,11 +49,12 @@ SessionStart pulse is its one-line summary. Report, per routine:
    the window.
 3. **Triage debt** — `eos-resolve pulse --json`: `_inbox` count +
    oldest-age; de-spec queue count + oldest-age; ingestion staleness.
-4. **Gate trips & guardrail blocks** — from
-   `~/.local/state/engineering-os/audit.jsonl` (`gate_trip`,
-   `guardrail_block`, `taint_set`, `stop_nudge` events): counts, and
-   whether any gate trip looks like a false positive (flag for ADR-0005's
-   evidence-based revisit).
+4. **Read denials & guardrail blocks** — from
+   `~/.local/state/engineering-os/audit.jsonl` (`read_deny`,
+   `guardrail_block`, `stop_nudge`, `push_audit` events): counts, and
+   whether any denial or block looks like a false positive. The log also
+   holds `gate_trip`, `taint_set` and `org_write_cross_context` events
+   from before 2026-12-02; nothing writes them any more (ADR-0008).
 5. **Offer acceptance** — best-effort: ADRs/reflections/de-spec queue
    entries created in the window vs offers visible in recent session
    captures.

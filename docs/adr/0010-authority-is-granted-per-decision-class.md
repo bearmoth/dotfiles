@@ -90,8 +90,9 @@ to subagents — per explicit grant, never by precedent.** A grant takes one of
 two forms: **per-task** (stated by Phil, or squarely inside what he asked for
 this session) or a **written ratified rule** (documented and revocable — the
 trusted-stamper mechanism below). Either way the work must leave a reviewable
-record: the audit log's `org_write_cross_context` events, push-gate summaries,
-agent reports, log.md entries. Veto stays live — anything Class 2 must be
+record: push-gate summaries, agent reports, log.md entries (until
+2026-12-02 also the audit log's `org_write_cross_context` events, removed
+with the taint gate — see ADR-0008's amendment of that date). Veto stays live — anything Class 2 must be
 cheap to revert, which is why it rides on git.
 
 This legitimises what already happens instead of pretending it doesn't. What
