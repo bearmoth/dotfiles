@@ -43,10 +43,13 @@ Common edits:
 On-demand deep report backing the pilot's exit criteria (#14/#17); the
 SessionStart pulse is its one-line summary. Report, per routine:
 
-1. **Worklog coverage** — entries in each context wiki `log/YYYY-MM.md` over
-   the audit window (count + dates present) vs `stop_nudge` events.
+1. **Worklog coverage** — Journal ledger notes `log/YYYY-MM-DD <machine>.md`
+   over the audit window (count + dates present). Nothing feeds the eos
+   queue at session end any more (ADR-0009 as amended 2026-12-02), so new
+   ledger notes come only from a manual triage.
 2. **Session-capture coverage** — files in Journal `captures/sessions/` over
-   the window.
+   the window vs `stop_nudge` events (the Stop hook now logs one only when
+   it asks for a capture).
 3. **Triage debt** — `eos-resolve pulse --json`: `_inbox` count +
    oldest-age; de-spec queue count + oldest-age; ingestion staleness.
 4. **Gate trips & guardrail blocks** — from

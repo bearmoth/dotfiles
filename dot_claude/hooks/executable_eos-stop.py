@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Stop hook: queue nudge + session capture (ADR-0009, wayfinder #14/#16/#23).
+"""Stop hook: session capture (ADR-0009 as amended 2026-12-02).
 
-One significance gate, two outputs. At turn-end, if the session did
-significant work (files edited / commits made / heavy tool volume) and hasn't
-been nudged yet, bounce the agent back once to:
-  1. queue a work-record entry (plus any knowledge entries) via `eos-queue` —
-     never a direct vault write; the triage fan-out materialises vaults later
-  2. write a session capture to the Journal captures/sessions/ — but only
-     when the session's own context is the journal's context; cross-context
-     sessions queue only (ADR-0008 ACLs make the direct write unlawful)
+At turn-end, if the session did significant work (files edited / commits
+made / heavy tool volume), hasn't been nudged yet, and its context is the
+journal's own, bounce the agent back once to write a session capture to the
+Journal captures/sessions/. A cross-context session gets no nudge: the
+direct write is unlawful there (ADR-0008 ACLs) and nothing else is asked.
 
-A trivial session produces neither. Nudges once per session; hard-killed
+The hook no longer asks for eos-queue entries (work record, knowledge) —
+`eos-queue` stays as a CLI, but nothing feeds it at session end.
+
+If eos-resolve gives no answer (missing, hung, broken) the hook cannot tell
+whether a capture is due. It asks for nothing and leaves one eos-issue
+breadcrumb per session, so the capture going quiet is visible in the pulse.
+
+A trivial session produces nothing. Nudges once per session; hard-killed
 sessions escape (accepted gap — surfaces as staleness in the pulse).
 Significance thresholds are pilot-tunable via EOS_SIG_EDITS / EOS_SIG_TOOLS.
 """
@@ -49,7 +53,7 @@ def audit(event, session_id, detail):
         pass
 
 
-def issue_breadcrumb(hook, session, err, severity="friction"):
+def issue_breadcrumb(hook, session, err, severity="friction", summary=None):
     """A hook crash is the only eos defect a hook can honestly self-report
     (ADR-0007): fail-open would otherwise swallow it silently. Drop one
     sighting into the same backlog inbox the `/eos-issue` command writes,
@@ -69,7 +73,7 @@ def issue_breadcrumb(hook, session, err, severity="friction"):
                         "source": f"hook:{hook}",
                         "component": f"{hook} hook",
                         "severity": severity,
-                        "summary": f"{hook} hook raised and failed open: {err}",
+                        "summary": summary or f"{hook} hook raised and failed open: {err}",
                         "session": session,
                     }
                 )
@@ -130,7 +134,7 @@ def main(data):
     sdir = os.path.join(STATE, "sessions", session)
     nudge_file = os.path.join(sdir, "nudged")
     if os.path.exists(nudge_file):
-        return  # one nudge per session
+        return  # settled: nudged once, or found to need no nudge
 
     tools, edits, commits = significance(data.get("transcript_path", ""))
     if not (edits >= SIG_EDITS or commits >= 1 or tools >= SIG_TOOLS):
@@ -141,6 +145,22 @@ def main(data):
     mounts = eos_json(["mounts"])
     contexts = mounts.get("contexts", {})
 
+    # eos-resolve answers even for an unresolved directory (JSON with a null
+    # context) and for a machine with no journal (a `contexts` map). Nothing
+    # at all means it is missing, hung or broken: the hook cannot tell
+    # whether a capture is due, so it asks for nothing — but says so, once
+    # per session, in the eos-issues backlog. The session is not marked
+    # done, so a later turn end retries.
+    if not ctx or "contexts" not in mounts:
+        issue_breadcrumb(
+            "eos-stop", session, "eos-resolve gave no answer",
+            summary="eos-stop hook: eos-resolve gave no answer "
+            f"(context: {'ok' if ctx else 'nothing'}, "
+            f"mounts: {'ok' if 'contexts' in mounts else 'nothing'}); "
+            "no session capture was requested",
+        )
+        return
+
     context = ctx.get("context")
     journal = journal_ctx = None
     for cname, cdef in contexts.items():
@@ -149,43 +169,24 @@ def main(data):
             journal, journal_ctx = j, cname
             break
 
-    today = time.strftime("%Y-%m-%d")
-    repo = ctx.get("repo") or {}
-    attr_flags = f"--context {context or 'UNRESOLVED'} --session {session}"
-    if repo.get("slug"):
-        attr_flags += f" --repo \"{repo['slug']}\""
-    if ctx.get("ticket"):
-        attr_flags += f" --ticket {ctx['ticket']}"
-    if ctx.get("branch"):
-        attr_flags += f" --branch \"{ctx['branch']}\""
+    # The capture is a direct Journal write, lawful only from the journal's
+    # own context (ADR-0008). Any other session has nothing to do here, now
+    # or at any later turn end: mark it settled so the transcript is not
+    # re-read and eos-resolve not called again every time it stops.
+    if not journal or context != journal_ctx:
+        os.makedirs(sdir, exist_ok=True)
+        open(nudge_file, "w").close()
+        return
 
-    # Queue, never a direct vault write (ADR-0009): always legal from any
-    # context on any machine, drained by the triage fan-out.
-    tasks = [
-        "1. QUEUE (work record): run\n"
-        f"   eos-queue add --kind work-record {attr_flags} \\\n"
-        "     --title \"<short title>\" --body \"<terse bullets>\"\n"
-        "   Body register: meaningful outcomes only — decisions, findings, things "
-        "shipped — never a step-by-step narrative (that belongs in the session "
-        "capture). Must pass the 404 test (no cross-vault links carrying meaning); "
-        "never cite filesystem paths.\n"
-        "2. QUEUE (knowledge, if any): for each thing this session learned that is "
-        "knowledge about a system rather than a record of you — a discovered "
-        "constraint, a confirmed behaviour, a gotcha — run\n"
-        f"   eos-queue add --kind knowledge {attr_flags} \\\n"
-        "     --sensitivity org-ok|needs-despec|unsure --title \"<the claim>\" --body \"<the finding, stated as knowledge>\"\n"
-        "   When unsure about sensitivity, omit the flag (defaults down to unsure). "
-        "Skip this step if the session surfaced nothing wiki-worthy."
-    ]
-    if journal and context == journal_ctx:
-        tasks.append(
-            "3. SESSION CAPTURE: write a summary of this session to "
-            f"\"{journal['path']}/captures/sessions/{today}-<short-kebab-slug>.md\" with "
-            "frontmatter `tags: [type/capture]`. Cover: what was attempted, what "
-            "happened, decisions made, loose ends. This is a terminal record — verbatim-"
-            "ish and unpolished is fine. Do NOT write to diary/ (the diary is never "
-            "agent-written)."
-        )
+    today = time.strftime("%Y-%m-%d")
+    task = (
+        "SESSION CAPTURE: write a summary of this session to "
+        f"\"{journal['path']}/captures/sessions/{today}-<short-kebab-slug>.md\" with "
+        "frontmatter `tags: [type/capture]`. Cover: what was attempted, what "
+        "happened, decisions made, loose ends. This is a terminal record — verbatim-"
+        "ish and unpolished is fine. Do NOT write to diary/ (the diary is never "
+        "agent-written)."
+    )
 
     os.makedirs(sdir, exist_ok=True)
     open(nudge_file, "w").close()
@@ -199,14 +200,14 @@ def main(data):
             {
                 "decision": "block",
                 "reason": (
-                    "Engineering-OS routines (this session did significant work — "
+                    "Engineering-OS routine (this session did significant work — "
                     f"{edits} edits, {commits} commits, {tools} tool calls):\n"
-                    + "\n".join(tasks)
-                    + "\nPerform these routines SILENTLY: no narration, no echoing "
-                    "of entry bodies or file contents into the reply. End with one "
-                    "summary line (e.g. \"routines: 1 work-record, 2 knowledge "
-                    "queued\"), then finish your reply normally. If genuinely "
-                    "nothing noteworthy happened, state that in one line instead."
+                    + task
+                    + "\nDo this SILENTLY: no narration, no echoing of the file "
+                    "contents into the reply. End with one summary line (e.g. "
+                    "\"routines: session capture written\"), then finish your "
+                    "reply normally. If genuinely nothing noteworthy happened, "
+                    "state that in one line instead."
                 ),
             }
         )

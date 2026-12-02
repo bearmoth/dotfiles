@@ -1,6 +1,6 @@
 ---
 name: knowledge-routing
-description: Route knowledge to the right vault (context × role), quick-capture on demand (/capture), drain the journal _inbox and the session-end eos queue (triage), or drain the de-spec queue (/despec). Use whenever writing notes, worklogs, reflections, captures, or any knowledge to an Obsidian vault, or when the user says capture, triage, inbox, queue, despec, or "where does this go".
+description: Route knowledge to the right vault (context × role), quick-capture on demand (/capture), drain the journal _inbox and the eos queue (triage), or drain the de-spec queue (/despec). Use whenever writing notes, worklogs, reflections, captures, or any knowledge to an Obsidian vault, or when the user says capture, triage, inbox, queue, despec, or "where does this go".
 ---
 
 # Knowledge routing
@@ -71,8 +71,9 @@ de-specification (see below).
 
 User-triggered only. Two queues, same session:
 
-**The eos queue** (`eos-queue list` — this machine's session-end entries,
-ADR-0009). This is the fan-out routine. For each entry, oldest first:
+**The eos queue** (`eos-queue list` — this machine's queued entries,
+ADR-0009; the Stop hook stopped feeding it on 2026-12-02, so it holds only
+older or hand-added entries). This is the fan-out routine. For each entry, oldest first:
 
 - `work-record` → the Journal ledger: `log/YYYY-MM-DD <machine>.md` (date and
   machine from the *entry*, never from today or this host — that's what makes

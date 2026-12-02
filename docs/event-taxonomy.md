@@ -8,8 +8,8 @@ discoveries, and leave a feeling); that is what fan-out exists for
 
 | Event kind | Example | Produces | Destination |
 |---|---|---|---|
-| **Work completed** | shipped a PR, finished an investigation | work-record | Journal ledger (via queue) |
-| **Discovery** | how a system actually works, a constraint, a gotcha | knowledge entry | a wiki — triage routes (via queue) |
+| **Work completed** | shipped a PR, finished an investigation | session capture (journal-context sessions) | Journal `captures/sessions/` |
+| **Discovery** | how a system actually works, a constraint, a gotcha | knowledge entry | a wiki — triage routes (`/capture`, or `eos-queue add` by hand) |
 | **Decision** | hard-to-reverse choice between real alternatives | ADR | repo `docs/adr/` or wiki decisions |
 | **Problem observed** | broken workflow, recurring failure | known-issue / open-question | a wiki — triage routes; *a fault in eos itself → eos-issue backlog instead (ADR-0007)* |
 | **Incident** | production event with a timeline | incident record | org wiki (service/market pages) |
@@ -19,8 +19,10 @@ discoveries, and leave a feeling); that is what fan-out exists for
 
 ## Tiers
 
-The first two rows are **obligations** — the session-end queue captures both
-deterministically (ADR-0009). Every row below is an **offer** (agent proposes,
+The first row is the only **obligation** — the Stop hook asks a significant
+journal-context session for a session capture (ADR-0009 as amended
+2026-12-02; before that amendment the session-end queue captured the first
+two rows). Every other row is an **offer** (agent proposes,
 human decides) or a human-driven workflow (`/capture`, `/despec`,
 `/weekly-ingest`). The line between the two is the boundary of automation.
 

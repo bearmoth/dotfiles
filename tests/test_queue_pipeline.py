@@ -1,5 +1,5 @@
-"""ADR-0009 pipeline: eos-queue CLI, the Stop-hook queue nudge, and the
-queue+ledger pulse. Everything runs against tmp_path state — no live
+"""ADR-0009 pipeline: eos-queue CLI, the Stop-hook session-capture nudge, and
+the queue+ledger pulse. Everything runs against tmp_path state — no live
 registry, no vault mounts."""
 
 import argparse
@@ -103,22 +103,27 @@ MOUNTS = {
 }
 
 
-def run_stop(tmp_path, monkeypatch, capsys, context):
+def run_stop(tmp_path, monkeypatch, capsys, context, edits=5, session=None,
+             mounts=MOUNTS, ctx=None, calls=None):
     mod = _load(STOP, "eos_stop")
     monkeypatch.setattr(mod, "STATE", str(tmp_path / "state"))
     transcript = tmp_path / "transcript.jsonl"
     edit = json.dumps({"message": {"content": [{"type": "tool_use", "name": "Edit", "input": {}}]}})
-    transcript.write_text((edit + "\n") * 5)
-    ctx = {
-        "context": context, "branch": "main", "ticket": None,
-        "repo": {"slug": "bearmoth/dotfiles"},
-    }
-    monkeypatch.setattr(
-        mod, "eos_json",
-        lambda args: ctx if args[0] == "context" else MOUNTS,
-    )
+    transcript.write_text((edit + "\n") * edits)
+    if ctx is None:
+        ctx = {
+            "context": context, "branch": "main", "ticket": None,
+            "repo": {"slug": "bearmoth/dotfiles"},
+        }
+
+    def eos_json(args):
+        if calls is not None:
+            calls.append(args[0])
+        return ctx if args[0] == "context" else mounts
+
+    monkeypatch.setattr(mod, "eos_json", eos_json)
     mod.main({
-        "session_id": f"sess-{context}",  # one nudge per session, by design
+        "session_id": session or f"sess-{context}",  # one nudge per session, by design
         "transcript_path": str(transcript),
         "cwd": str(tmp_path),
     })
@@ -126,18 +131,94 @@ def run_stop(tmp_path, monkeypatch, capsys, context):
     return json.loads(out)["reason"] if out.strip() else None
 
 
-def test_stop_nudges_queue_never_wiki(tmp_path, monkeypatch, capsys):
-    reason = run_stop(tmp_path, monkeypatch, capsys, "easygo")
-    assert "eos-queue add --kind work-record" in reason
-    assert "--context easygo" in reason
-    assert "--session sess-easygo" in reason
-    assert "--kind knowledge" in reason
-    assert "log/" not in reason  # no wiki worklog task, ever (ADR-0009)
+def audit_events(tmp_path):
+    path = tmp_path / "state" / "audit.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(l)["event"] for l in path.read_text().splitlines()]
 
 
-def test_stop_capture_only_for_journal_context(tmp_path, monkeypatch, capsys):
-    assert "SESSION CAPTURE" not in run_stop(tmp_path, monkeypatch, capsys, "easygo")
-    assert "SESSION CAPTURE" in run_stop(tmp_path, monkeypatch, capsys, "personal")
+def test_stop_asks_for_the_session_capture_only(tmp_path, monkeypatch, capsys):
+    reason = run_stop(tmp_path, monkeypatch, capsys, "personal")
+    assert "SESSION CAPTURE" in reason
+    assert "/vaults/journal/captures/sessions/" in reason
+    assert "diary/" in reason  # the never-agent-written warning stays
+    # The two queue steps are gone (decided 2026-12-02).
+    assert "eos-queue" not in reason
+    assert "work-record" not in reason
+    assert "knowledge" not in reason
+    assert audit_events(tmp_path) == ["stop_nudge"]
+
+
+def test_stop_is_silent_outside_the_journal_context(tmp_path, monkeypatch, capsys):
+    # A cross-context session cannot lawfully write the capture (ADR-0008)
+    # and is asked for nothing else, so the hook neither blocks nor audits.
+    assert run_stop(tmp_path, monkeypatch, capsys, "easygo") is None
+    assert run_stop(tmp_path, monkeypatch, capsys, None, session="sess-none") is None
+    assert audit_events(tmp_path) == []
+
+
+def eos_issues(tmp_path):
+    path = tmp_path / "state" / "eos-issues.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(l) for l in path.read_text().splitlines()]
+
+
+def test_stop_with_no_journal_mounted_is_silent_and_not_a_fault(
+        tmp_path, monkeypatch, capsys):
+    # eos-resolve answered; this machine simply mounts no journal.
+    for mounts in ({"contexts": {}},
+                   {"contexts": {"personal": {"vaults": {}}}}):
+        assert run_stop(tmp_path, monkeypatch, capsys, "personal",
+                        mounts=mounts, session=f"s{len(mounts['contexts'])}") is None
+    # An unresolved directory on such a machine: context and journal context
+    # are both "none", which must not read as a match.
+    assert run_stop(tmp_path, monkeypatch, capsys, None,
+                    mounts={"contexts": {}}, session="unresolved") is None
+    assert audit_events(tmp_path) == []
+    assert eos_issues(tmp_path) == []
+
+
+@pytest.mark.parametrize("ctx,mounts", [
+    ({}, MOUNTS),                       # `eos-resolve context` gave nothing
+    ({"context": "personal"}, {}),      # `eos-resolve mounts` gave nothing
+    ({}, {}),                           # eos-resolve missing or hung
+])
+def test_stop_reports_a_resolver_that_gave_nothing(
+        tmp_path, monkeypatch, capsys, ctx, mounts):
+    """Without an answer the hook cannot tell whether a capture is due. It
+    asks for nothing (and never for queue entries), but says so once."""
+    for _ in range(2):
+        assert run_stop(tmp_path, monkeypatch, capsys, "personal",
+                        ctx=ctx, mounts=mounts, session="s") is None
+    (issue,) = eos_issues(tmp_path)  # once per session, not once per turn
+    assert issue["source"] == "hook:eos-stop"
+    assert "eos-resolve" in issue["summary"]
+    assert audit_events(tmp_path) == []
+    # Not marked done: once the resolver answers, the capture is still asked.
+    assert "SESSION CAPTURE" in run_stop(
+        tmp_path, monkeypatch, capsys, "personal", session="s")
+
+
+def test_stop_decides_once_for_a_session_outside_the_journal_context(
+        tmp_path, monkeypatch, capsys):
+    """A significant non-journal session is settled at its first turn end;
+    later turn ends must not re-read the transcript or call eos-resolve."""
+    calls = []
+    assert run_stop(tmp_path, monkeypatch, capsys, "easygo", calls=calls) is None
+    assert calls == ["context", "mounts"]
+    assert run_stop(tmp_path, monkeypatch, capsys, "easygo", calls=calls) is None
+    assert calls == ["context", "mounts"]
+
+
+def test_stop_is_silent_for_a_trivial_session(tmp_path, monkeypatch, capsys):
+    assert run_stop(tmp_path, monkeypatch, capsys, "personal", edits=1) is None
+
+
+def test_stop_nudges_once_per_session(tmp_path, monkeypatch, capsys):
+    assert run_stop(tmp_path, monkeypatch, capsys, "personal") is not None
+    assert run_stop(tmp_path, monkeypatch, capsys, "personal") is None
 
 
 # ----------------------------------------------------------------- pulse ----
