@@ -34,8 +34,8 @@ export const panes = () => [{ pane: "p1", tab: "t1", cwd: world.cwd }];
 export const theme = () => ({}), run = () => {}, checking = () => true, nextCommand = () => new Promise(() => {});
 export const readTextFile = async () => null, writeTextFile = async () => {};
 export function watchFolder(path) {
-  let fire; const p = new Promise((r) => (fire = r));
-  p.cancel = () => fire([]); world.watchers.push({ path, fire });
+  let fire, fail; const p = new Promise((res, rej) => { fire = res; fail = rej; });
+  p.cancel = () => fire([]); world.watchers.push({ path, fire, fail }); // fail(error): herdr takes the watch back
   return p;
 }
 

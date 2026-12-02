@@ -95,3 +95,24 @@ test("watchItem: a file item watches its folder at once; remote items aren't wat
   await settle();
   assert.deepEqual(f.watched, ["/r"]);
 });
+
+test("watchItem: a reload that throws is reported, not swallowed, and the next change still reloads", async () => {
+  const h = host(), f = folders(), faults = [];
+  let n = 0;
+  watchItem(h.cx, { kind: "file", root: "/r" }, { exec, watchFolder: f.watchFolder }, () => true, () => { if (++n === 1) throw new Error("cx is no longer valid"); }, (e) => faults.push(String(e)));
+  h.end();
+  await settle();
+  f.fire("/r", ["/r/a.txt"]); await settle();
+  f.fire("/r", ["/r/a.txt"]); await settle();
+  assert.equal(n, 2);
+  assert.deepEqual(faults, ["Error: cx is no longer valid"]);
+});
+
+test("watchItem: a watch that is refused (the shared pool is full) is not reported as a fault", async () => {
+  const h = host(), faults = [];
+  const refused = () => { const p = Promise.reject(new Error("too many watched folders")); p.cancel = () => {}; return p; };
+  watchItem(h.cx, { kind: "file", root: "/r" }, { exec, watchFolder: refused }, () => true, () => {}, (e) => faults.push(String(e)));
+  h.end();
+  await settle();
+  assert.deepEqual(faults, []);
+});

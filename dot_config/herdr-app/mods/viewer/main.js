@@ -116,7 +116,11 @@ export default class Viewer extends View {
   }
 
   // The item's folder watches (pane.js).
-  watch(it, id, cx) { this.watches = watchItem(cx, it, { exec, watchFolder }, () => this.id === id, (cx) => this.load(it, id, cx)); }
+  // A reload that throws is said in the header (stageError), not swallowed with its task.
+  watch(it, id, cx) {
+    this.watches = watchItem(cx, it, { exec, watchFolder }, () => this.id === id, (cx) => this.load(it, id, cx),
+      (e, cx) => { this.stageError = `Reload failed: ${String(e).replace(/^Error: /, "")}`; cx.notify(); });
+  }
   // Stop watching the last item's folders (a new item, or none).
   unwatch() { for (const w of this.watches ?? []) w.stop(); this.watches = []; }
 

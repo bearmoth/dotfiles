@@ -36,8 +36,9 @@ export function overlayRows(count, rowHeight, top, viewport) {
 // when reopened). A diff also watches its git dir when that is elsewhere (a linked worktree), and
 // skips batches that can't change it (agents' worktrees, objects, lock files: watch.js).
 // herdr's exec and watchFolder are passed in. live() is false once the pane shows something else;
-// onChange(cx) reloads. Returns the watches, for stop().
-export function watchItem(cx, it, { exec, watchFolder }, live, onChange) {
+// onChange(cx) reloads; onFault(error, cx) is told when that reload throws (a bug, which the
+// spawned task would otherwise swallow). Returns the watches, for stop().
+export function watchItem(cx, it, { exec, watchFolder }, live, onChange, onFault) {
   const watches = [];
   if (it.on) return watches;
   // Each cx is the one its callback was handed: a cx kept past the call that gave it throws, and a
@@ -45,8 +46,12 @@ export function watchItem(cx, it, { exec, watchFolder }, live, onChange) {
   const start = (cx, path, gitDir) => {
     const w = watcher(watchFolder, path);
     watches.push(w);
-    // Watch reclaimed or folder gone: content stays as last loaded.
-    cx.spawn(async cx => { try { await w.run((batch) => { if (live() && !ignorable(batch, path, gitDir)) onChange(cx); }); } catch {} });
+    // Watch reclaimed or folder gone (run() rejects): content stays as last loaded. A reload that
+    // throws is reported and the watch goes on (watch.js).
+    cx.spawn(async cx => {
+      try { await w.run((batch) => { if (live() && !ignorable(batch, path, gitDir)) onChange(cx); }, onFault && ((e) => { if (live()) onFault(e, cx); })); }
+      catch { /* the watch failed */ }
+    });
   };
   if (it.kind !== "diff") { start(cx, it.root, null); return watches; }
   cx.spawn(async (cx) => {
