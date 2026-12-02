@@ -1,0 +1,86 @@
+// A fake `herdr` for wiring.test.js: just enough of the runtime to drive main.js in node.
+// Not loaded by the app (mod.json names main.js only). What it models, and what it doesn't:
+// - git as one map per folder, path -> porcelain XY. `status` reads that map when it is CALLED and
+//   can be held (a slow read in a big repo) or made to fail; `add` / `restore --staged` take an
+//   index lock, can be held or made to fail, and `commit` fails while the lock is held, as git does;
+// - folders: every key of world.repos is its own repo root; anything else is "not a repository";
+// - shared values, and folder watches that a test fires by hand.
+// It does not model rendering, focus, real timing, remote machines or git's own edge cases.
+export const world = {};
+const store = new Map();
+export function reset(repos, cwd = Object.keys(repos)[0]) {
+  store.clear();
+  Object.assign(world, { cwd, repos, hold: new Set(), held: { status: [], write: [], root: [], merge: [] }, space: "space", fail: new Set(), locks: {}, merging: {}, log: [], watchers: [] });
+}
+// Let the oldest held call of a kind answer: "status", "write" (add or unstage), "root" (the folder's
+// root lookup), "merge" (the MERGE_HEAD check, the last read of a refresh).
+export const release = (kind) => { const go = world.held[kind].shift(); if (!go) throw new Error(`nothing held: ${kind}`); go(); };
+export const commits = () => world.log.filter((l) => l.cmd === "commit" && l.ok);
+
+export const shared = (k) => store.get(k), setShared = (k, v) => { store.set(k, v); };
+export const spaces = () => [{ active: true, id: world.space, machine: null, folder: world.cwd }];
+export const focused = () => ({ pane: "p1", tab: "t1", cwd: world.cwd });
+export const panes = () => [{ pane: "p1", tab: "t1", cwd: world.cwd }];
+export const theme = () => ({}), run = () => {}, checking = () => true, nextCommand = () => new Promise(() => {});
+export const readTextFile = async () => null, writeTextFile = async () => {};
+export function watchFolder(path) {
+  let fire; const p = new Promise((r) => (fire = r));
+  p.cancel = () => fire([]); world.watchers.push({ path, fire });
+  return p;
+}
+
+const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" }), no = (stderr = "", code = 1) => ({ code, stdout: "", stderr });
+const lockErr = (cwd) => no(`fatal: Unable to create '${cwd}/.git/index.lock': File exists.\n\nAnother git process seems to be running in this repository`, 128);
+const holdable = (kind, answer) => world.hold.has(kind) ? new Promise((r) => world.held[kind].push(() => r(answer()))) : answer();
+const stagedOf = (repo) => Object.entries(repo).filter(([, xy]) => xy[0] !== " " && xy[0] !== "?").map(([p]) => p).sort();
+function write(repo, verb, paths) {
+  for (const p of paths.includes(".") ? Object.keys(repo) : paths.flatMap((q) => Object.keys(repo).filter((f) => f === q || f.startsWith(q + "/")))) {
+    const [x, y] = repo[p];
+    if (verb === "add") repo[p] = y === "D" ? "D " : repo[p] === "??" ? "A " : (y === " " ? x : y) + " ";
+    else repo[p] = x === "A" ? "??" : " " + (y === " " ? x : y);
+  }
+}
+
+export async function exec(cmd, args, opts = {}) {
+  const { cwd } = opts, a = args.filter((x, i) => args[i - 1] !== "-c" && x !== "-c" && x !== "--no-optional-locks");
+  const repo = world.repos[cwd];
+  if (cmd !== "git") return ok();
+  if (a[0] === "rev-parse" && a.includes("--show-toplevel")) {
+    const both = a.includes("--absolute-git-dir");
+    return holdable(both ? "none" : "root", () => (world.repos[cwd] ? ok(both ? `${cwd}\n${cwd}/.git\n` : `${cwd}\n`) : no("fatal: not a git repository", 128)));
+  }
+  if (a[0] === "rev-parse" && a.includes("MERGE_HEAD")) return holdable("merge", () => (world.merging[cwd] ? ok("m123\n") : no()));
+  if (a[0] === "rev-parse" && a.includes("--git-path")) return no();
+  if (a[0] === "rev-parse") return ok("abc123\n");
+  if (a[0] === "diff") return ok("");
+  if (a[0] === "status") {
+    const snap = Object.entries(repo).map(([p, xy]) => `${xy} ${p}`).join("\0") + "\0"; // the index is read now
+    if (opts.timeout) return ok(snap); // the stage log's own reads (stagelog.js): never held, failed or logged
+    if (world.fail.has("status")) return no("fatal: boom", 128);
+    world.log.push({ cmd: "status", cwd });
+    return holdable("status", () => ok(snap));
+  }
+  if (a[0] === "add" || a[0] === "restore" || a[0] === "rm") {
+    const verb = a[0] === "add" ? "add" : "unstage", paths = a.slice(a.indexOf("--") + 1).map((p) => p.replace(":(literal)", ""));
+    if (world.locks[cwd]) { world.log.push({ cmd: verb, cwd, paths, ok: false }); return lockErr(cwd); }
+    world.locks[cwd] = true;
+    world.log.push({ cmd: `${verb} start`, cwd, paths });
+    return holdable("write", () => {
+      world.locks[cwd] = false;
+      if (world.fail.has("write")) { world.log.push({ cmd: verb, cwd, paths, ok: false }); return lockErr(cwd); }
+      write(repo, verb, paths); world.log.push({ cmd: verb, cwd, paths, ok: true });
+      return ok();
+    });
+  }
+  if (a[0] === "commit") {
+    const message = a[a.indexOf("-m") + 1];
+    if (world.locks[cwd]) { world.log.push({ cmd: "commit", cwd, message, ok: false }); return lockErr(cwd); }
+    if (world.fail.has("commit")) { world.log.push({ cmd: "commit", cwd, message, ok: false }); return no("error: 1Password: agent returned an error\nfatal: failed to write commit object", 128); }
+    const files = stagedOf(repo);
+    world.log.push({ cmd: "commit", cwd, message, files, merge: Boolean(world.merging[cwd]), ok: true });
+    for (const p of files) delete repo[p];
+    world.merging[cwd] = false;
+    return ok();
+  }
+  return ok();
+}
