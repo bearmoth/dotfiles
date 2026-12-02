@@ -2,7 +2,7 @@
 # The `obsidian` CLI, bridged out of the Flatpak sandbox onto the host PATH.
 #
 # Obsidian here is installed as a Flatpak (click-ops, deliberately outside
-# chezmoi's remit — see CONTEXT.md). That ships an `obsidian-cli` binary inside
+# chezmoi's remit — see GLOSSARY.md). That ships an `obsidian-cli` binary inside
 # the app tree, but exports only the GUI entry point (`md.obsidian.Obsidian`),
 # so nothing named `obsidian` ever lands on PATH. The obsidian-cli skill and
 # the kepano/obsidian-skills plugin both shell out to a bare `obsidian`, so

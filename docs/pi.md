@@ -28,11 +28,13 @@ list would be deleted the first time it was changed in the TUI. So
 the live file, pass every other key through untouched — and emits stdin
 byte-for-byte when already converged, so formatting can't cause diff churn.
 
-`DESIRED` currently holds four cross-machine preferences:
-`defaultThinkingLevel: high`, `nerdFont: true`, `tuiMode: "fullscreen"`, and
-`skills: ["~/.claude/skills"]` so pi imports the user-level Claude Code skill
-library (including commands like `grill-me`). The script is still the
-extension point for future keys. Deliberately excluded:
+`DESIRED` currently holds three cross-machine preferences:
+`defaultThinkingLevel: high`, `nerdFont: true` and `tuiMode: "fullscreen"`.
+The script is still the extension point for future keys. pi no longer needs a
+`skills` entry, because it reads `~/.agents/skills` natively and every skill
+now lives there (docs/agent-skills.md). `RETIRED` strips the old
+`~/.claude/skills` entry from live files: the list merge is additive, so
+dropping it from `DESIRED` alone would never remove it. Deliberately excluded:
 
 - **`defaultProvider` / `defaultModel`** — `/model` writes the pair together,
   so pinning one and not the other can leave an invalid provider+model

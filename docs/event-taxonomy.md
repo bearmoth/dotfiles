@@ -4,7 +4,7 @@ The kinds of events that produce knowledge-system writes — the ubiquitous
 language for routines, capture, and triage (agreed 2026-07-30). One real-world
 moment is often several events at once (a session can complete work, surface
 discoveries, and leave a feeling); that is what fan-out exists for
-(see CONTEXT.md § Fan-out).
+(see GLOSSARY.md § Fan-out).
 
 | Event kind | Example | Produces | Destination |
 |---|---|---|---|
@@ -37,4 +37,4 @@ wiki are inherently org-events; there is no routing decision to defer.
 Claude sessions (the only origin with automated capture), Slack, meetings,
 PagerDuty, PR reviews, and Phil's own head. Non-session origins reach the
 system only through a human (`/capture`, `/weekly-ingest`) or an admitted
-scraper (see CONTEXT.md § Scraper — admission is earned, one at a time).
+scraper (see GLOSSARY.md § Scraper — admission is earned, one at a time).

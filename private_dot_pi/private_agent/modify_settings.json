@@ -27,7 +27,16 @@ DESIRED = {
     "defaultThinkingLevel": "high",
     "nerdFont": True,
     "tuiMode": "fullscreen",
-    "skills": ["~/.claude/skills"]
+}
+
+# List items chezmoi once added and now takes back out. The list merge is
+# additive (it keeps items Phil added in the TUI), so removing an item from
+# DESIRED alone would leave it in the live file forever. A list emptied this
+# way has its key dropped, so pi falls back to its default.
+#   skills "~/.claude/skills": pi reads ~/.agents/skills natively, and every
+#   skill now lives there (docs/agent-skills.md).
+RETIRED = {
+    "skills": ["~/.claude/skills"],
 }
 
 
@@ -61,6 +70,22 @@ def merge(target, desired):
     return changed
 
 
+def retire(target, retired):
+    changed = False
+    for key, items in retired.items():
+        existing = target.get(key)
+        if not isinstance(existing, list):
+            continue
+        kept = [item for item in existing if item not in items]
+        if kept != existing:
+            changed = True
+            if kept:
+                target[key] = kept
+            else:
+                del target[key]
+    return changed
+
+
 raw = sys.stdin.read()
 try:
     settings = json.loads(raw)
@@ -71,6 +96,7 @@ if not isinstance(settings, dict):
     settings = {}
     raw = None
 
-changed = merge(settings, DESIRED) or raw is None
+changed = merge(settings, DESIRED)
+changed = retire(settings, RETIRED) or changed or raw is None
 
 sys.stdout.write(json.dumps(settings, indent=2) if changed else raw)

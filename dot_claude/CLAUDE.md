@@ -45,5 +45,5 @@ UNRESOLVED, knowledge routing is off — fix the registry before routing.
   employer — still a Tech Notes title?) and offer to queue it, phrased as that
   proposed title (`/despec` queue).
 
-Glossary: `CONTEXT.md` in `bearmoth/dotfiles` · Registry:
+Glossary: `GLOSSARY.md` in `bearmoth/dotfiles` · Registry:
 `~/.config/engineering-os/registry.yaml` · Resolver: `eos-resolve`
