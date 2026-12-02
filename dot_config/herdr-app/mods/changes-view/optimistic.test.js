@@ -180,7 +180,7 @@ test("hear: a failed viewer write drops its tick and says why, naming the file",
   assert.equal(out.note, "a.js: Stage failed: git is busy · try again");
 });
 
-test("hear: a write with no tick of its own (a hunk) still makes a refresh in flight stale; a good one clears the note", () => {
+test("hear: a write that sent no start (a side taken, a hunk discarded) still makes a refresh in flight stale; a good one clears the note", () => {
   const l = ledger(), out = hear(l, null, sig({ paths: ["a.js"] }), "/r", null, 0);
   assert.equal(out.ledger.gen, l.gen + 1);
   assert.equal(out.note, null);
@@ -190,6 +190,7 @@ test("hear: a viewer hunk about to be applied (tick: false) ticks nothing, but c
   const out = hear(ledger(), sig({ paths: ["a.js"], stage: true, op: "v1", tick: false }), null, "/r", null, 5);
   assert.equal(box(git(" M"), out.ledger), "unstaged", "a hunk doesn't stage the whole file");
   assert.equal(writing(out.ledger), true);
+  assert.deepEqual(out.ledger.ops[0].paths, ["a.js"], "the op still names its file (the stage log follows it)");
   assert.equal(out.refresh, false);
 });
 

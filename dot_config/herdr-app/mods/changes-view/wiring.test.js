@@ -5,7 +5,8 @@
 // - no rendering, focus, real git or real timing (testing/herdr.js says what the fake git models);
 //   a missing cx.notify() (a repaint that never comes) can't be seen;
 // - the viewer's signals are handed to heard() by hand: render's reading of the shared values
-//   (since(), the timer that calls heard) and the viewer's own signal shape aren't exercised;
+//   (since(), the timer that calls heard) isn't exercised (what the viewer really sends for a
+//   hunk is checked in mods/viewer/wiring.test.js);
 // - ui.committing() restates render's own expression for the button, so it can drift from render;
 // - every fake folder is its own repo root, so mixing up a folder and its root wouldn't show;
 // - main.js keeps module state (the folder roots it has looked up) across the tests in this file.
@@ -425,6 +426,18 @@ test("a viewer hunk that fails while a press waits: the commit runs on what git 
   ui.hear([viewer({ paths: ["a.js"], stage: true, op: "h1", tick: false })], []); await settle();
   ui.press(); await settle();
   ui.hear([], [viewer({ paths: ["a.js"], op: "h1", ok: false, error: "Stage failed: patch does not apply" })]); await settle();
+  assert.deepEqual(commits().map((l) => l.files), [["a.js", "b.js"]]);
+  ui.done();
+});
+
+test("a viewer hunk that never reports back (the pane was closed mid-write): the press stops waiting once the write is 10 s old", async () => {
+  const ui = await boot({ "/A": { "a.js": "MM", "b.js": "M " } });
+  ui.hear([viewer({ paths: ["a.js"], stage: true, op: "h1", tick: false })], []); await settle();
+  ui.press(); await settle();
+  ui.refresh(); await settle();
+  assert.equal(commits().length, 0, "a refresh before then changes nothing");
+  ui.c.ledger = { ...ui.c.ledger, ops: ui.c.ledger.ops.map((o) => ({ ...o, t: o.t - 11000 })) }; // 11 s later
+  ui.refresh(); await settle(); // the 10 s timer's refresh
   assert.deepEqual(commits().map((l) => l.files), [["a.js", "b.js"]]);
   ui.done();
 });

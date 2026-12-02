@@ -242,10 +242,10 @@ export default class Viewer extends View {
     const { flags, index, stage } = hunkApply(action), id = this.id;
     this.staging = true; this.stageError = null;
     const t0 = Date.now(), op = `v${this.vid}-${t0}`; let code = null, err = null, failed = null;
+    const log = this.trace.begin({ who: "viewer", action: `hunk-${action}`, op, paths: [it.rel], hunk: row.hunk }, { cwd: it.root, on: it.on, screen: { files: { [it.rel]: this.stage }, only: true } });
     // A hunk that writes the index says so before it starts, as a file stage does, but with no tick
     // (the file isn't staged whole): the sidebar's Commit waits for the "done" below (the op id).
     if (index) setShared("git.stage", signal(shared("git.stage"), { root: it.root, on: it.on, paths: [it.rel], stage, op, tick: false, src: this.src }));
-    const log = this.trace.begin({ who: "viewer", action: `hunk-${action}`, op, paths: [it.rel], hunk: row.hunk }, { cwd: it.root, on: it.on, screen: { files: { [it.rel]: this.stage }, only: true } });
     cx.spawn(async cx => {
       try {
         await log.before();
