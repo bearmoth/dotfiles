@@ -20,8 +20,9 @@ const { runtime } = await import("./testing/gpui.js");
 
 const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r)); };
 // A sidebar showing folder /A (or the first repo), loaded, with "msg" typed in the box.
-async function boot(repos, { merging } = {}) {
-  reset(repos); if (merging) world.merging[world.cwd] = true;
+// repos null: the test has set the world up itself (reset) and it is left as it is.
+async function boot(repos, { merging, message = "msg" } = {}) {
+  if (repos) reset(repos); if (merging) world.merging[world.cwd] = true;
   const rt = runtime(), c = new Changes();
   c.dirStates = new Map(); // render fills this (stage() hands it to the stage log); nothing renders here
   rt.call((cx) => c.init({}, cx)); await settle();
@@ -38,7 +39,7 @@ async function boot(repos, { merging } = {}) {
     committing: () => c.busy || c.queuedHere(), // what render shows as "Committing…"
     done() { assert.deepEqual(rt.errors.map(String), [], "no error in a spawned task"); },
   };
-  ui.type("msg");
+  if (message !== null) ui.type(message);
   world.log.length = 0;
   return ui;
 }
@@ -270,10 +271,11 @@ test("text typed while the commit waits is not committed, and stays in the box",
 test("text typed while git commit itself runs stays too", async () => {
   const ui = await boot(two()); ui.type("fix the thing");
   world.hold.add("commit"); ui.press(); await settle();
-  ui.type("something else entirely");
+  ui.type("something else entirely"); const sets = ui.c.input.sets;
   release("commit"); await settle();
   assert.deepEqual(commits().map((l) => l.message), ["fix the thing"]);
   assert.equal(ui.c.input.value(), "something else entirely");
+  assert.equal(ui.c.input.sets, sets, "a box left whole isn't rewritten under Phil's typing");
   ui.done();
 });
 
@@ -361,8 +363,10 @@ test("a merge that started while the commit waited: refused, not committed as a 
   ui.done();
 });
 
-test("a merge commit: text typed on during the wait is still there after the merge is over", async () => {
-  const ui = await boot(two(), { merging: true }); ui.type("Merge branch 'x'");
+test("a merge commit with git's own message: text typed on during the wait is still there after the merge is over", async () => {
+  reset(two()); world.merging["/A"] = true; world.mergeMsg["/A"] = "Merge branch 'x'\n# a comment\n";
+  const ui = await boot(null, { message: null }); // the empty box is offered git's message
+  assert.equal(ui.c.input.value(), "Merge branch 'x'");
   world.hold.add("status"); ui.press(); await settle();
   ui.type("Merge branch 'x'\nnext");
   world.hold.clear(); release("status"); await settle();

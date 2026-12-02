@@ -265,11 +265,16 @@ test("leftInBox: the box still holds what was committed: clear it", () => {
   assert.equal(leftInBox("fix the thing\n", " fix the thing "), "", "spaces around it don't count as typing");
 });
 
-test("leftInBox: typed on after the press: only the new text stays", () => {
+test("leftInBox: typed on from a new line after the press: only the new text stays", () => {
   assert.equal(leftInBox("fix the thing", "fix the thing\n\nnext: tidy up"), "next: tidy up");
-  assert.equal(leftInBox("fix the thing", "fix the thing and more"), "and more");
   assert.equal(leftInBox("fix the thing\n", "fix the thing\nnext"), "next");
-  assert.equal(leftInBox("  fix the thing ", " fix the thing\tnext"), "next", "spaces round the committed text don't matter");
+  assert.equal(leftInBox("  fix the thing ", " fix the thing \r\n next"), "next", "spaces round the committed text don't matter");
+});
+
+test("leftInBox: carried on along the same line: can't be told from a new message that starts alike, so keep all of it", () => {
+  assert.equal(leftInBox("fix the thing", "fix the thing and more"), "fix the thing and more");
+  assert.equal(leftInBox("wip", "wip on the parser"), "wip on the parser");
+  assert.equal(leftInBox("a", "  b"), "  b", "kept exactly as typed");
 });
 
 test("leftInBox: the committed text grew in place (a word finished, a typo fixed): keep all of it, never a fragment", () => {

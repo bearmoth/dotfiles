@@ -498,7 +498,7 @@ export default class Changes extends View {
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
         const here = this.context?.key === context.key, left = leftInBox(pressed, here ? this.message : this.drafts.get(context.key) ?? "");
         if (here && left !== this.message) { this.message = left; this.input.set_value(left); }
-        if (here || !left) this.drafts.delete(context.key); else this.drafts.set(context.key, left);
+        if (!here && left) this.drafts.set(context.key, left); else this.drafts.delete(context.key);
       } catch (e) { if (this.current(context)) this.note = failNote(e); }
       finally { this.busy = false; this.ledger = bump(this.ledger); if (this.commitHandle.is_focused()) this.take(); this.announce(root, on); this.refresh(cx); cx.notify(); }
     });
