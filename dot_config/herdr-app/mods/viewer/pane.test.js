@@ -1,7 +1,7 @@
 // node --test mods/viewer  (pure helpers only)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loads, clampScroll, overlayRows, watchItem } from "./pane.js";
+import { loads, clampScroll, overlayRows, watchItem, reloadFailed } from "./pane.js";
 
 test("loads: one that finishes after a later one was used is thrown away", () => {
   const l = loads();
@@ -115,4 +115,28 @@ test("watchItem: a watch that is refused (the shared pool is full) is not report
   h.end();
   await settle();
   assert.deepEqual(faults, []);
+});
+
+test("watchItem: a fault while a diff's watches are being started (after git answers) is reported too", async () => {
+  // The stale-cx bug's own path: the start-up task threw, and herdr swallowed the task's error.
+  const f = folders(), faults = [];
+  const broken = () => { throw new Error("cx is no longer valid"); };
+  const h = { spawn(fn) { Promise.resolve().then(() => fn({ spawn: broken })).catch(() => {}); } }; // each task's cx can't spawn
+  watchItem(h, linked, { exec, watchFolder: f.watchFolder }, () => true, () => {}, (e) => faults.push(String(e)));
+  await settle();
+  assert.deepEqual(faults, ["Error: cx is no longer valid"]);
+});
+
+test("watchItem: a fault after the pane has moved on to something else is not reported there", async () => {
+  const h = host(), f = folders(), faults = [];
+  let live = true;
+  watchItem(h.cx, { kind: "file", root: "/r" }, { exec, watchFolder: f.watchFolder }, () => live, () => { live = false; throw new Error("late"); }, (e) => faults.push(String(e)));
+  h.end(); await settle();
+  f.fire("/r", ["/r/a.txt"]); await settle();
+  assert.deepEqual(faults, []);
+});
+
+test("reloadFailed: the header's line for a reload that threw", () => {
+  assert.equal(reloadFailed(new Error("cx is no longer valid")), "Reload failed: cx is no longer valid");
+  assert.equal(reloadFailed("boom"), "Reload failed: boom");
 });

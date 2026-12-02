@@ -43,6 +43,7 @@ async function boot(repos, { merging, machine = null } = {}) {
     // readFailed: the test made a read fail, so the panel's own error line is expected.
     done({ readFailed = false } = {}) {
       assert.deepEqual(rt.errors.map(String), [], "no error in a spawned task");
+      assert.deepEqual(rt.misuse, [], "no cx used after its call or task ended");
       if (!readFailed) assert.equal(c.error ?? null, null, "no read failed");
     },
   };

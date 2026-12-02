@@ -36,8 +36,9 @@ export function overlayRows(count, rowHeight, top, viewport) {
 // when reopened). A diff also watches its git dir when that is elsewhere (a linked worktree), and
 // skips batches that can't change it (agents' worktrees, objects, lock files: watch.js).
 // herdr's exec and watchFolder are passed in. live() is false once the pane shows something else;
-// onChange(cx) reloads; onFault(error, cx) is told when that reload throws (a bug, which the
-// spawned task would otherwise swallow). Returns the watches, for stop().
+// onChange(cx) reloads; onFault(error, cx) is told when that reload throws, or when starting a
+// diff's watches does (bugs, which the spawned task would otherwise swallow; the stale-cx bug was
+// the second kind). Not told once the pane shows something else. Returns the watches, for stop().
 export function watchItem(cx, it, { exec, watchFolder }, live, onChange, onFault) {
   const watches = [];
   if (it.on) return watches;
@@ -49,17 +50,22 @@ export function watchItem(cx, it, { exec, watchFolder }, live, onChange, onFault
     // Watch reclaimed or folder gone (run() rejects): content stays as last loaded. A reload that
     // throws is reported and the watch goes on (watch.js).
     cx.spawn(async cx => {
-      try { await w.run((batch) => { if (live() && !ignorable(batch, path, gitDir)) onChange(cx); }, onFault && ((e) => { if (live()) onFault(e, cx); })); }
+      try { await w.run((batch) => { if (live() && !ignorable(batch, path, gitDir)) onChange(cx); }, (e) => { if (live()) onFault(e, cx); }); }
       catch { /* the watch failed */ }
     });
   };
   if (it.kind !== "diff") { start(cx, it.root, null); return watches; }
   cx.spawn(async (cx) => {
-    const r = await exec("git", ["rev-parse", "--absolute-git-dir"], { cwd: it.root }).catch(() => null);
-    const gitDir = r?.code === 0 ? r.stdout.trim() : null, extra = extraWatch(it.root, gitDir);
-    if (!live()) return;
-    start(cx, it.root, gitDir);
-    if (extra) start(cx, extra, gitDir);
+    try {
+      const r = await exec("git", ["rev-parse", "--absolute-git-dir"], { cwd: it.root }).catch(() => null);
+      const gitDir = r?.code === 0 ? r.stdout.trim() : null, extra = extraWatch(it.root, gitDir);
+      if (!live()) return;
+      start(cx, it.root, gitDir);
+      if (extra) start(cx, extra, gitDir);
+    } catch (e) { if (live()) onFault(e, cx); }
   });
   return watches;
 }
+
+// The header's line for a reload (or a watch start-up) that threw: the raw error, for reporting.
+export const reloadFailed = (e) => `Reload failed: ${String(e).replace(/^Error: /, "")}`;

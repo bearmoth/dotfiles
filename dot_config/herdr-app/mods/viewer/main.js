@@ -7,7 +7,7 @@ import { props, shared, setShared, exec, readTextFile, writeTextFile, watchFolde
 import { SECTION, countLines, diffRows, sectionAt, conflictLines, capLines, resolveBlock, splitPatch, hunkPatch, sideBySide } from "./diff.js";
 import { makeTracer } from "./stagelog.js";
 import { signal, latest, since, sameRepo, covers, gitError } from "./signals.js";
-import { loads, clampScroll, overlayRows, watchItem } from "./pane.js";
+import { loads, clampScroll, overlayRows, watchItem, reloadFailed } from "./pane.js";
 import { stageState, wantStage, stageArgs, isConflict, hasMarkers } from "./staging.js";
 import { clampShift, sideways, thumb, limits, drawShift } from "./hscroll.js";
 
@@ -119,7 +119,7 @@ export default class Viewer extends View {
   // A reload that throws is said in the header (stageError), not swallowed with its task.
   watch(it, id, cx) {
     this.watches = watchItem(cx, it, { exec, watchFolder }, () => this.id === id, (cx) => this.load(it, id, cx),
-      (e, cx) => { this.stageError = `Reload failed: ${String(e).replace(/^Error: /, "")}`; cx.notify(); });
+      (e, cx) => { this.stageError = reloadFailed(e); cx.notify(); });
   }
   // Stop watching the last item's folders (a new item, or none).
   unwatch() { for (const w of this.watches ?? []) w.stop(); this.watches = []; }

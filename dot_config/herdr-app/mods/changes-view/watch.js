@@ -38,7 +38,8 @@ export function ignorable(batch, root, gitDir) {
 // - the watch itself fails (reclaimed, the pool full, over the Linux size limit): expected now and
 //   then. run() rejects with it, and the caller falls back on its timer or stays as it is;
 // - onChange throws: a bug in the caller's reload, which a spawned task would swallow. It goes to
-//   onFault(error) and the watch carries on (with no onFault it ends the run, like a failed watch).
+//   onFault(error) and the watch carries on. A caller that gives no onFault gets the error as
+//   run()'s rejection instead, where it can't tell it from a failed watch: always give one.
 export function watcher(watchFolder, path) {
   let live = true, pending = null;
   return {

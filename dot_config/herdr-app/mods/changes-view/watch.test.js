@@ -88,6 +88,13 @@ test("watcher: a watch that fails is not a fault: the run ends with the watch's 
   assert.deepEqual(faults, []);
 });
 
+test("watcher: with no fault handler given, a callback's error ends the run with that error (never swallowed)", async () => {
+  const { watchFolder, calls } = fakeWatch(), w = watcher(watchFolder, "/r");
+  const done = w.run(() => { throw new Error("boom"); });
+  calls[0].change();
+  await assert.rejects(done, /boom/);
+});
+
 test("watcher: a fault handler that itself throws doesn't end the watch", async () => {
   const { watchFolder, calls } = fakeWatch(), w = watcher(watchFolder, "/r");
   let n = 0, failed = false;
