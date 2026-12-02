@@ -63,7 +63,9 @@ export async function exec(cmd, args, opts = {}) {
   if (a[0] === "diff") return ok("");
   if (a[0] === "status") {
     const snap = Object.entries(repo).map(([p, xy]) => `${xy} ${p}`).join("\0") + "\0"; // the index is read now
-    if (opts.timeout) return ok(snap); // the stage log's own reads (stagelog.js): never held, failed or logged
+    // The stage log's own reads (stagelog.js gives them a timeout): never held, failed or logged.
+    // This goes when the stage log does (dotfiles#99).
+    if (opts.timeout) return ok(snap);
     if (world.fail.has("status")) return no("fatal: boom", 128);
     world.log.push({ cmd: "status", cwd });
     return holdable("status", () => ok(snap));
@@ -85,7 +87,7 @@ export async function exec(cmd, args, opts = {}) {
     return holdable("commit", () => {
       if (world.fail.has("commit")) { world.log.push({ cmd: "commit", cwd, message, ok: false }); return no("error: 1Password: agent returned an error\nfatal: failed to write commit object", 128); }
       const files = stagedOf(repo);
-      world.log.push({ cmd: "commit", cwd, message, files, merge: Boolean(world.merging[cwd]), ok: true });
+      world.log.push({ cmd: "commit", cwd, args: a, message, files, merge: Boolean(world.merging[cwd]), ok: true });
       for (const p of files) if (repo[p][1] === " ") delete repo[p]; else repo[p] = ` ${repo[p][1]}`; // a part-staged file keeps its unstaged part
       world.merging[cwd] = false;
       return ok();
