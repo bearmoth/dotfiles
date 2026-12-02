@@ -8,15 +8,16 @@
 // - folders: every key of world.repos is its own repo root (so a folder and its root are never
 //   told apart); anything else is "not a repository";
 // - shared values, and folder watches that a test fires by hand (fire).
-// It does not model rendering, focus, real timing, remote machines or git's own edge cases.
+// It does not model rendering, focus, real timing, remote machines or git's own edge cases
+// (a commit, for one, ignores the index lock a held write has taken; git would refuse it).
 export const world = {};
 const store = new Map();
 export function reset(repos, cwd = Object.keys(repos)[0]) {
   store.clear();
-  Object.assign(world, { cwd, repos, hold: new Set(), held: { status: [], write: [], root: [], merge: [], commit: [] }, space: "space", fail: new Set(), locks: {}, merging: {}, mergeMsg: {}, log: [], watchers: [] });
+  Object.assign(world, { cwd, repos, hold: new Set(), held: { status: [], write: [], root: [], top: [], merge: [], commit: [] }, space: "space", fail: new Set(), locks: {}, merging: {}, mergeMsg: {}, log: [], watchers: [] });
 }
 // Let the oldest held call of a kind answer: "status", "write" (add or unstage), "root" (the folder's
-// root lookup), "merge" (the MERGE_HEAD check, the last read of a refresh), "commit".
+// root lookup), "top" and "merge" (the first and the last read of a refresh), "commit".
 export const release = (kind) => { const go = world.held[kind].shift(); if (!go) throw new Error(`nothing held: ${kind}`); go(); };
 export const commits = () => world.log.filter((l) => l.cmd === "commit" && l.ok);
 // The folder watch on `path` reports a batch of changed paths.
@@ -53,8 +54,9 @@ export async function exec(cmd, args, opts = {}) {
   if (cmd !== "git") return ok();
   if (a[0] === "rev-parse" && a.includes("--show-toplevel")) {
     const both = a.includes("--absolute-git-dir");
-    if (!world.repos[cwd]) return no("fatal: not a git repository", 128);
-    return both ? ok(`${cwd}\n${cwd}/.git\n`) : holdable("root", () => ok(`${cwd}\n`)); // alone: main.js's root lookup
+    const gone = () => no("fatal: not a git repository", 128); // answered when released: the folder may have changed
+    return both ? holdable("top", () => (world.repos[cwd] ? ok(`${cwd}\n${cwd}/.git\n`) : gone()))
+      : holdable("root", () => (world.repos[cwd] ? ok(`${cwd}\n`) : gone())); // alone: main.js's root lookup
   }
   if (a[0] === "rev-parse" && a.includes("MERGE_HEAD")) return holdable("merge", () => (world.merging[cwd] ? ok("m123\n") : no()));
   if (a[0] === "rev-parse" && a.includes("--git-path")) return world.mergeMsg[cwd] ? ok(`${cwd}/.git/MERGE_MSG\n`) : no();
@@ -62,7 +64,9 @@ export async function exec(cmd, args, opts = {}) {
   if (a[0] === "diff") return ok("");
   if (a[0] === "status") {
     const snap = Object.entries(repo).map(([p, xy]) => `${xy} ${p}`).join("\0") + "\0"; // the index is read now
-    if (opts.timeout) return ok(snap); // the stage log's own reads (stagelog.js): never held, failed or logged
+    // The stage log's own reads (stagelog.js gives them a timeout): never held, failed or logged.
+    // This goes when the stage log does (dotfiles#99).
+    if (opts.timeout) return ok(snap);
     if (world.fail.has("status")) return no("fatal: boom", 128);
     world.log.push({ cmd: "status", cwd });
     return holdable("status", () => ok(snap));
@@ -84,7 +88,7 @@ export async function exec(cmd, args, opts = {}) {
     return holdable("commit", () => {
       if (world.fail.has("commit")) { world.log.push({ cmd: "commit", cwd, message, ok: false }); return no("error: 1Password: agent returned an error\nfatal: failed to write commit object", 128); }
       const files = stagedOf(repo);
-      world.log.push({ cmd: "commit", cwd, message, files, merge: Boolean(world.merging[cwd]), ok: true });
+      world.log.push({ cmd: "commit", cwd, args: a, message, files, merge: Boolean(world.merging[cwd]), ok: true });
       for (const p of files) if (repo[p][1] === " ") delete repo[p]; else repo[p] = ` ${repo[p][1]}`; // a part-staged file keeps its unstaged part
       world.merging[cwd] = false;
       return ok();
