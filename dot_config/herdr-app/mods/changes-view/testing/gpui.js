@@ -10,7 +10,8 @@ export const v_virtual_list = el, Editor = { new: el }, EditorState = { new: () 
 export const VirtualListScrollHandle = { new: () => ({ scroll_to_item() {}, viewport_size: () => ({ width: 800, height: 600 }), offset: () => ({ x: 0, y: 0 }) }) };
 export const TextareaState = { new: () => {
   let value = ""; const handlers = {};
-  return { set_auto_grow() {}, focus() {}, on(name, fn) { handlers[name] = fn; }, set_value(v) { value = v; }, value: () => value,
+  // sets: how often the view replaced the text (set_value), which in the app may move the caret.
+  return { sets: 0, set_auto_grow() {}, focus() {}, on(name, fn) { handlers[name] = fn; }, set_value(v) { value = v; this.sets++; }, value: () => value,
     emit(name, e, cx) { handlers[name]?.(e, cx); } };
 } };
 

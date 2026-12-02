@@ -7,7 +7,14 @@ import { sameRepo } from "./signals.js";
 // is given: files, folders, or ".". Predicts git add -A and restore --staged (rm --cached with no
 // HEAD, where everything staged is "A"). A file git would drop from the list leaves it.
 export function ticked(files, paths, stage) {
-  const hit = (p) => paths.some((q) => q === "." || p === q || p.startsWith(q + "/"));
+  // One lookup per file and per folder above it, not a pass over every path: a write that leaves
+  // out a conflict names each other file, and the list can run to tens of thousands.
+  const named = new Set(paths), all = named.has(".");
+  const hit = (p) => {
+    if (all || named.has(p)) return true;
+    for (let i = p.lastIndexOf("/"); i > 0; i = p.lastIndexOf("/", i - 1)) if (named.has(p.slice(0, i))) return true;
+    return false;
+  };
   const out = [];
   for (const f of files) {
     if (isConflict(f.xy) || !hit(f.path)) { out.push(f); continue; }
