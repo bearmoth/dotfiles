@@ -458,8 +458,8 @@ export default class Changes extends View {
     if (this.queued) {
       const asked = this.queued; this.queued = null;
       // The message is the one at the press: what Phil types while it waits is for the next commit.
-      // lookingUp: no read was begun after the press, because the folder in focus has no root yet.
-      const inputs = { ...this.commitInputs(), message: asked.message, lookingUp: key() === null && this.reads === asked.after };
+      // lookingUp: no read was begun after the press, because the folder in focus had no root then.
+      const inputs = { ...this.commitInputs(), message: asked.message, lookingUp: asked.lookup && this.reads === asked.after };
       const next = queuedCommit({ sameVisit: asked.context === this.context, loading: this.loading, state: commitRequest(inputs), confirmed: this.confirmed > asked.after, stagedThen: asked.staged, stagedNow: stagedSnapshot(this.files, this.merging) });
       if (next === "wait") this.queued = asked;
       else if (next === "commit") this.runCommit(cx, asked.message);
@@ -478,7 +478,7 @@ export default class Changes extends View {
   commit(cx) {
     this.message = this.input.value(); // the box itself: its change event for the last key may not have come yet
     if (this.commitState() === "no") return;
-    this.queued = { context: this.context, staged: stagedSnapshot(this.files, this.merging), after: this.reads, message: this.message }; this.note = null;
+    this.queued = { context: this.context, staged: stagedSnapshot(this.files, this.merging), after: this.reads, message: this.message, lookup: key() === null }; this.note = null;
     this.refresh(cx); // a read that starts now; one already running runs again when it lands
     if (!this.loading) this.flushCommit(cx); // no read could start: refuse out loud, not wait silently
     cx.notify();

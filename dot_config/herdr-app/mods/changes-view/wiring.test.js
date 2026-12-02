@@ -259,7 +259,7 @@ test("a press when no read can start (the folder's root is still being looked up
   world.hold.add("root"); world.cwd = "/never-resolves"; // moved, and the panel hasn't caught up
   ui.press(); await settle();
   assert.equal(commits().length, 0);
-  assert.equal(ui.c.note, "Not committed: the folder in focus is still being looked up. Try again in a moment."); assert.equal(ui.committing(), false);
+  assert.equal(ui.c.note, "Not committed: the folder in focus was still being looked up when you pressed Commit. Try again."); assert.equal(ui.committing(), false);
   ui.done();
 });
 
@@ -556,6 +556,34 @@ test("the press's read fails while the focus has moved to a folder not looked up
   world.hold.add("top"); ui.press(); await settle(); // the read begun at the press, held at its first step
   world.cwd = "/not-looked-up-yet"; world.fail.add("status");
   world.hold.clear(); release("top"); await settle();
+  assert.equal(commits().length, 0);
+  assert.match(ui.c.note, /Not committed: git couldn't be read/);
+  ui.done({ readFailed: true });
+});
+
+test("a press during a folder lookup with an older read still running: the lookup is the reason, whichever lands first", async () => {
+  for (const first of ["root", "status"]) {
+    const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, [`/looked-up-${first}`]: { "c.js": "M " } });
+    world.hold.add("status"); ui.refresh(); await settle(); // a read from before the press, in flight
+    world.hold.add("root"); world.cwd = `/looked-up-${first}`;
+    ui.press(); await settle(); // no read can start: the folder in focus has no root yet
+    assert.equal(ui.committing(), true, "it waits for the read already running");
+    if (first === "root") { release("root"); await settle(); world.cwd = "/A"; release("status"); await settle(); }
+    else { release("status"); await settle(); }
+    assert.equal(commits().length, 0);
+    assert.equal(ui.c.note, "Not committed: the folder in focus was still being looked up when you pressed Commit. Try again.", first);
+    world.hold.clear(); while (world.held.root.length) release("root"); while (world.held.status.length) release("status"); await settle();
+  }
+});
+
+test("a press during a lookup that lands in the same repo, then a read begun after it fails: git couldn't be read is the reason", async () => {
+  const ui = await boot(two());
+  world.hold.add("status"); ui.refresh(); await settle(); // an older read, in flight
+  world.hold.add("root"); world.inside["/A/sub"] = "/A"; world.cwd = "/A/sub"; // cd into a subfolder: not looked up yet
+  ui.press(); await settle();
+  release("root"); await settle(); // the same repo, so the same folder to the panel
+  fire("/A", ["/A/a.js"]); await settle(); // asks for one more read once the older one lands
+  world.fail.add("status"); world.hold.clear(); release("status"); await settle();
   assert.equal(commits().length, 0);
   assert.match(ui.c.note, /Not committed: git couldn't be read/);
   ui.done({ readFailed: true });
