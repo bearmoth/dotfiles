@@ -102,11 +102,16 @@ def fake_git_factory(repos):
 
 
 def run_main(guardrail, monkeypatch, tmp_path, command, cwd, repos,
-             vaults=(), context="personal", project_dir=None):
+             vaults=(), context="personal", project_dir=None, scratch=()):
+    """`context` is a context name for every repo, or a callable
+    path -> context. `scratch` is the temp roots (none by default, although
+    tmp_path itself lives under the real one)."""
+    get_context = context if callable(context) else (lambda p: context)
     monkeypatch.setattr(guardrail, "STATE", str(tmp_path / "state"))
+    monkeypatch.setattr(guardrail, "scratch_roots", lambda: set(scratch))
     monkeypatch.setattr(guardrail, "git", fake_git_factory(repos))
     monkeypatch.setattr(guardrail, "get_vaults", lambda: list(vaults))
-    monkeypatch.setattr(guardrail, "get_context", lambda p: context)
+    monkeypatch.setattr(guardrail, "get_context", get_context)
     if project_dir:
         monkeypatch.setenv("CLAUDE_PROJECT_DIR", project_dir)
     else:

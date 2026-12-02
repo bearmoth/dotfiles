@@ -14,7 +14,10 @@ Load-bearing carve-outs:
 - Vaults are exempt entirely (vault != repo; commit-on-main is their
   designed write path; their safety regime is ADR-0002/0005).
 - A repo resolving to NO context is blocked loudly — a routing gap
-  surfacing itself, never a silent pass.
+  surfacing itself, never a silent pass — unless it sits under a temp
+  directory (/tmp, $TMPDIR): that is a scratch repo, and it is exempt. A
+  repo under a temp directory that DOES resolve to a context (a clone of an
+  owned repo) keeps the default-branch rule.
 
 The command is parsed into simple commands (quotes, heredocs, `$(...)`,
 `&&`/`;`/`|` chains, `bash -c`) and only a segment that actually runs git is
@@ -27,7 +30,8 @@ git merge` slipping past as the session cwd. Quoted paths, `~`, and
 $HOME/${HOME} resolve statically; anything the hook cannot resolve
 statically (other variables, subshells, multiple cd hops) FAILS CLOSED for
 mutating commands, with a rephrase hint (`git -C`). Non-mutating commands
-are untouched.
+(status, log, diff, rev-parse, ls-remote, worktree list, listing forms of
+branch, ...) are never inspected, whatever their path.
 
 Fails soft on internal errors (never bricks Bash), but denials themselves
 are deterministic.
@@ -38,14 +42,21 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 EOS = os.path.expanduser("~/.local/bin/eos-resolve")
 STATE = os.path.expanduser(os.environ.get("EOS_STATE", "~/.local/state/engineering-os"))
 
+# `git branch` forms that never create a branch: deletes and listings. The
+# last five imply --list (git-branch(1)), so the word after them is a commit
+# to filter by, not a new branch name.
 BRANCH_READONLY_RE = re.compile(
     r"-d|-D|--delete|--list|-l\b|--show-current|-a\b|--all|-r\b|-v"
+    r"|--contains|--no-contains|--merged|--no-merged|--points-at"
 )
+# Output-shaping flags: read-only only when no branch name follows.
+BRANCH_LISTING_FLAG_RE = re.compile(r"--(format|sort)=")
 ASSIGN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*$")
 REMOTE_NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*$")
@@ -312,9 +323,11 @@ def classify(inv):
         creating = ("-c", "-C", "--create", "--force-create")
         return "mutating" if args[:1] and args[0] in creating else None
     if sub == "branch":
-        if args and not BRANCH_READONLY_RE.match(args[0]):
-            return "mutating"
-        return None
+        if not args or BRANCH_READONLY_RE.match(args[0]):
+            return None
+        if all(BRANCH_LISTING_FLAG_RE.match(a) for a in args):
+            return None  # `git branch --format=...`: a listing, no name given
+        return "mutating"
     if sub in ("pull", "merge"):
         flags = [a for a in args if a.startswith("-")]
         if "--ff-only" in flags and all(f in FF_SAFE_FLAGS for f in flags):
@@ -502,6 +515,15 @@ def get_context(path):
         return None
 
 
+def scratch_roots():
+    """Temp directories, where a repo with no context is a throwaway rather
+    than a routing gap. Injectable."""
+    roots = {"/tmp", "/var/tmp", tempfile.gettempdir()}
+    if os.environ.get("TMPDIR"):
+        roots.add(os.environ["TMPDIR"])
+    return {os.path.realpath(r) for r in roots}
+
+
 def check(inv, kind, command, cwd, session):
     """Vet one guarded invocation; True when it was denied."""
     # Target working tree: cd/pushd prefix and/or `git -C` win, else hook cwd.
@@ -531,9 +553,16 @@ def check(inv, kind, command, cwd, session):
         if own_root and os.path.realpath(own_root) == repo_root:
             return False
 
-    # A repo resolving to no context is a routing gap — block loudly.
+    # A repo resolving to no context is a routing gap — block loudly. The
+    # exception is a scratch repo under a temp directory: nothing owns it,
+    # so there is no mirror to protect and nothing to register. (An owned
+    # clone there resolves through its remote and is vetted below — unless
+    # eos-resolve itself fails, which reads as "no context" too.)
     resolved = get_context(repo_root)
     if not resolved:
+        if any(repo_root == r or repo_root.startswith(r + os.sep)
+               for r in scratch_roots()):
+            return False
         deny(
             f"Git guardrail: {repo_root} resolves to no context — a routing "
             "gap, not a permission to proceed. Add an ownership pattern or "

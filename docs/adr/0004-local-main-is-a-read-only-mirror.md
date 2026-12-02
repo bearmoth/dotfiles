@@ -26,3 +26,11 @@ Enforcement is one deterministic git-guardrails hook rule: mutating git commands
 The hook gains one carve-out: a **fast-forward-only sync** (`git pull --ff-only`, `git merge --ff-only origin/<default>`) is allowed on a mirror. It can only move the mirror to a commit origin already has, so no local work lands there, and refusing it was over-blocking. A plain `pull` (which can create a merge commit or conflicts), a non-ff merge, `rebase`, `commit` and branch creation stay blocked. "Never `git pull` a checkout to freshen it" is relaxed accordingly: freshening is still unnecessary for provisioning, but no longer forbidden.
 
 The hook now parses the command into simple commands instead of matching text, so words inside another program's quoted arguments, heredocs or `echo` strings no longer trigger it. Targets it cannot resolve statically (`git -C $var`) still fail closed.
+
+## Amendment (2026-12-02)
+
+The default-branch rule is unchanged. One rule beside it is narrowed (Phil's decision, 2 December).
+
+**Scratch repos.** "A repo that resolves to no context is blocked" stays, with one exception: a context-less repo under a temp directory (`/tmp`, `/var/tmp`, `$TMPDIR`) is exempt. Such a repo is a throwaway made for a test or a demo; there is no mirror to protect and nothing to add to the registry. Context comes from the origin remote before it comes from the path, so a clone of an owned repo under `/tmp` still resolves to its context and keeps the default-branch rule. A context-less repo anywhere else is still a routing gap.
+
+**Read-only git.** `status`, `log`, `diff`, `rev-parse`, `ls-remote`, `worktree list` and the like are never inspected, whatever their path; that has been true since the 26 November parser. Of the 119 "unresolvable target" blocks in the audit log, 97 were commands that ran no mutating git at all, and came from the text-matching hook before it. One gap remained and is closed: listing forms of `git branch` (`--format=`, `--sort=`, `--merged`, `--contains`, `--points-at`) were classed as branch creation.
