@@ -107,7 +107,16 @@ async function save({ exec, readTextFile, writeTextFile, now }, file, entry) {
 const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 const READ_MS = 2000;
 
-const covers = (paths, p) => paths.some((q) => q === "." || p === q || p.startsWith(q + "/"));
+// Whether a write given `paths` reaches `p`. One lookup per folder above p, with the paths kept
+// as a set per list: a write can name tens of thousands of files, and every listed file is asked.
+const named = new WeakMap();
+function covers(paths, p) {
+  let set = named.get(paths);
+  if (!set) named.set(paths, (set = new Set(paths)));
+  if (set.has(".") || set.has(p)) return true;
+  for (let i = p.lastIndexOf("/"); i > 0; i = p.lastIndexOf("/", i - 1)) if (set.has(p.slice(0, i))) return true;
+  return false;
+}
 const parent = (p) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
 
 // What to read around a write, cheap in a big repo and never a scan of a folder:
@@ -137,8 +146,8 @@ export function parseCached(out) {
 }
 
 // What the screen showed for a click on `paths`: each listed file in their scope (path -> XY), and
-// the folder rows above them (`dirs`: the tree's row states). `limited`: the list was cut at 1,000
-// files, so a file missing from it may just not have been listed.
+// the folder rows above them (`dirs`: the tree's row states). `limited`: the caller's list isn't
+// every changed file, so one missing from it may just not have been listed.
 export function screenOf(files, paths, { dirs = null, limited = false } = {}) {
   const sc = scope(paths), out = { files: {} };
   for (const f of files) if (inScope(sc, paths, f.path)) out.files[f.path] = f.xy;

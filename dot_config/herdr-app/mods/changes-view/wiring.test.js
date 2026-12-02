@@ -552,6 +552,84 @@ test("the committed message is the box's own text at the press, trimmed, even if
   ui.done();
 });
 
+// More changed files than the tree draws (dotfiles#65 follow-up A3): only rows are capped.
+const many = (n, xy = "M ") => Object.fromEntries(Array.from({ length: n }, (_, i) => [`f${String(i).padStart(4, "0")}.js`, xy]));
+const rowsOf = (n) => n.files.length + [...n.dirs.values()].reduce((sum, d) => sum + rowsOf(d), 0);
+
+test("1,500 staged files: 1,000 rows, and the count the button shows is the 1,500 the commit takes", async () => {
+  const ui = await boot({ "/A": many(1500) });
+  assert.equal(rowsOf(ui.c.tree), 1000); assert.equal(ui.c.limited, true); assert.equal(ui.c.files.length, 1500);
+  assert.equal(ui.c.commitInputs().staged, 1500);
+  ui.press(); await settle();
+  assert.deepEqual(commits().map((l) => l.files.length), [1500]);
+  ui.done();
+});
+
+test("a file past the 1,000th staged in a terminal while the commit waits: refused, as for one with a row", async () => {
+  const ui = await boot({ "/A": { ...many(1500), "f1200.js": " M" } });
+  world.hold.add("status"); ui.press(); await settle();
+  world.repos["/A"]["f1200.js"] = "M ";
+  fire("/A", ["/A/.git/index"]); await settle();
+  world.hold.clear(); while (world.held.status.length) { release("status"); await settle(); }
+  assert.equal(commits().length, 0);
+  assert.match(ui.c.note, /what's staged changed/);
+  ui.done();
+});
+
+test("Stage all with files past the 1,000th, then a press during the write: every tick is predicted, and one commit takes them all", async () => {
+  const ui = await boot({ "/A": many(1500, " M") });
+  world.hold.add("write"); ui.rt.call((cx) => ui.c.stageAll(cx)); await settle();
+  assert.equal(ui.c.commitInputs().staged, 1500, "ticked, rows or not");
+  ui.press(); await settle(); release("write"); await settle();
+  assert.deepEqual(commits().map((l) => l.files.length), [1500]); assert.equal(ui.c.note, null);
+  ui.done();
+});
+
+test("a conflicted file past the 1,000th is still listed with the conflicts, and holds the commit back", async () => {
+  const ui = await boot({ "/A": { ...many(1500), "f1400.js": "UU" } });
+  assert.deepEqual(ui.c.conflictsUnder(""), ["f1400.js"]);
+  ui.press(); await settle();
+  assert.equal(commits().length, 0); assert.equal(ui.committing(), false);
+  ui.done();
+});
+
+test("exactly 1,000 files all get a row and nothing is said; one more and the notice shows", async () => {
+  let ui = await boot({ "/A": many(1000) });
+  assert.equal(rowsOf(ui.c.tree), 1000); assert.equal(ui.c.limited, false); ui.done();
+  ui = await boot({ "/A": many(1001) });
+  assert.equal(rowsOf(ui.c.tree), 1000); assert.equal(ui.c.limited, true); ui.done();
+  ui = await boot({ "/A": { ...many(1001), "f0500.js": "UU" } }); // a conflict has its own group, not one of the 1,000 rows
+  assert.equal(rowsOf(ui.c.tree), 1000); assert.equal(ui.c.files.length, 1001); assert.equal(ui.c.limited, false);
+  ui.done();
+});
+
+// (How quick the lookups are is for the pure tests: optimistic.test.js, stagelog.test.js.)
+test("Stage all with a conflict among 2,000 files names every other file, past the 1,000th too", async () => {
+  const ui = await boot({ "/A": { ...many(2000, " M"), "f0003.js": "UU" } });
+  ui.rt.call((cx) => ui.c.stageAll(cx)); await settle();
+  const add = world.log.find((l) => l.cmd === "add");
+  assert.equal(add.paths.length, 1999); assert.equal(add.paths.includes("f1999.js"), true); assert.equal(add.paths.includes("f0003.js"), false);
+  assert.equal(ui.c.commitInputs().staged, 1999);
+  ui.done();
+});
+
+test("the rows drawn: a folder sharing its row is keyed by the whole shared path, which is what its box and its write use", async () => {
+  const ui = await boot({ "/A": { "a/b/x.js": "M ", "a/b/y.js": " M", "c/z.js": " M" } });
+  ui.c.order = []; ui.c.dirStates = new Map();
+  ui.c.rows(ui.c.tree, "", 0, null, [], {}, false);
+  assert.deepEqual(ui.c.order.map((r) => r.path), ["a/b", "a/b/x.js", "a/b/y.js", "c", "c/z.js"]);
+  assert.deepEqual([...ui.c.dirStates], [["a/b", "partial"], ["c", "unstaged"]]);
+  ui.rt.call((cx) => ui.c.toggleRow({ path: "a/b", dir: true }, cx)); await settle();
+  assert.deepEqual(world.log.find((l) => l.cmd === "add").paths, ["a/b"]);
+  ui.done();
+});
+
+test("a folder's box counts its files past the 1,000th: ticked only when all of them are staged", async () => {
+  const ui = await boot({ "/A": { ...Object.fromEntries(Object.entries(many(1500)).map(([p, xy]) => [`src/${p}`, xy])), "src/f1300.js": " M" } });
+  assert.equal(ui.c.tree.dirs.get("src").stage, "partial");
+  ui.done();
+});
+
 test("the press's read fails while the focus has moved to a folder not looked up yet: the reason is still that git couldn't be read", async () => {
   const ui = await boot(two());
   world.hold.add("top"); ui.press(); await settle(); // the read begun at the press, held at its first step

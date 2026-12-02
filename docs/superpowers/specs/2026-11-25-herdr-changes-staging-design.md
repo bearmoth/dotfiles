@@ -381,6 +381,20 @@ then hand-tested by Phil on the combined branch (lazygit, an agent's worktree, a
     the message and what's staged.
 - **Checkboxes in one column on the right** of the tree, aligned however deep a file is nested,
   instead of after each name. Long names cut with `…` before the box.
+- **More than 1,000 changed files** (2026-12-02, follow-up A3). The tree draws the first 1,000
+  and says so under the list. Before, everything past them was dropped from the list itself:
+  the button said "Commit 1000 files" and committed 1,500, and the "what's staged changed" check
+  couldn't see a file past the 1,000th. Now every changed file is kept; only the rows are capped
+  (`tree.js`). The header count, the button, the commit's checks, Stage all's ticks and the
+  conflicts group cover them all, and a folder's box counts its files that have no row. No extra
+  git call: `git status` already listed them. Known limits, none measured in the app. The work
+  now grows with the whole list: at 50,000 files, in node without its JIT (the nearest stand-in
+  for the app's interpreter), rebuilding the list and tree takes about 60 to 80 ms on every
+  refresh, click and viewer signal, a repaint's own walks 12 ms, a commit press 10 to 50 ms, and
+  the stage log about 115 ms per bulk write (it goes with dotfiles#99). And a bulk write that has
+  to leave a conflict out names every other file one by one, which past roughly 20,000 files is
+  more than one command line holds, so that write fails and its ticks are dropped (the exact
+  error text hasn't been seen; before, it silently wrote only the first 1,000).
 - **The stage log is temporary.** It records the screen against git before and after each write,
   in Phil's real repos, without changing the timing it measures. Removal: dotfiles#99.
 
