@@ -32,9 +32,9 @@ UNRESOLVED, knowledge routing is off — fix the registry before routing.
   Drained by `routines-audit` into `docs/eos-issues.md` (ADR-0007).
 - The diary is never agent-written. Governance is per-vault ACLs over
   context × privacy (ADR-0008): cross-context reads of a `private` vault are
-  denied; org-vault writes are same-context-only, else human-gated. Exposure
-  ratchets up only through that gate (taint hook backstops; don't launder
-  through subagents).
+  denied by hook. Org exposure is gated only at push, by `eos-push-gate`.
+  Not carrying private material into an org-vault write is an instruction,
+  not a hook: don't do it, and don't launder it through subagents.
 
 ## Capture-worthy shapes (offer, don't insist)
 

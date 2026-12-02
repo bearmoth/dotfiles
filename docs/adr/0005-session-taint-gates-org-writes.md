@@ -23,3 +23,7 @@ Two hard edges:
 ## Amendment (2026-07-28, ADR-0008)
 
 This ADR set taint on any *touch* of a private path, including writes *into* the Journal — which tripped the gate on the end-of-session worklog routine (a false positive on nearly every session; see the 2026-07-28 audit). [ADR-0008](0008-personal-is-not-private.md) demotes taint to a transitional backstop: it is set only by an actual same-context **read** from a `private: true` vault; writes-down never taint; cross-context private reads are hard-denied upstream. "Reads stay unrestricted everywhere" is amended — private-vault reads are now same-context-only. Retirement of the taint machinery is data-triggered (see ADR-0008).
+
+## Amendment (2026-12-02): retired
+
+Session taint is removed (Phil's decision, 2 December; see the amendment of that date in [ADR-0008](0008-personal-is-not-private.md)). No hook sets a taint flag or gates an org-vault write on what the session has read. What remains of this line of work is ADR-0008's read rule (cross-context reads of a private vault are denied) and the push-time gate. "No laundering" stays as an instruction to the agent, not as an enforced mechanism — which is the "prompt-layer instruction only" option this ADR rejected, now accepted for this risk.

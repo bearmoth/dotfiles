@@ -56,7 +56,7 @@ read -r -d '' MANAGED <<'JSON' || true
         ]
       },
       {
-        "matcher": "Read|Grep|Glob|Edit|Write|MultiEdit|NotebookEdit|Bash",
+        "matcher": "Read|Grep|Glob|Bash",
         "hooks": [
           { "type": "command", "command": "~/.claude/hooks/eos-taint-gate.py" }
         ]

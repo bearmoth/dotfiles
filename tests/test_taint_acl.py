@@ -1,3 +1,6 @@
+"""The private-vault read ACL (ADR-0008 rule 1) and the Bash heuristic that
+tells a read of a private vault from a write-down into it."""
+
 PKB = {"context": "easygo", "exposure": "org", "private": False, "path": "/vaults/pkb"}
 EASYGO = {"context": "easygo", "exposure": "personal", "private": True, "path": "/vaults/easygo"}
 TECH = {"context": "personal", "exposure": "personal", "private": False, "path": "/vaults/tech"}
@@ -5,9 +8,9 @@ JOURNAL = {"context": "personal", "exposure": "personal", "private": True, "path
 
 
 # --- reads -----------------------------------------------------------------
-def test_private_read_same_context_taints(taint_gate):
-    assert taint_gate.read_decision(JOURNAL, "personal") == "taint"
-    assert taint_gate.read_decision(EASYGO, "easygo") == "taint"
+def test_private_read_same_context_allowed(taint_gate):
+    assert taint_gate.read_decision(JOURNAL, "personal") == "allow"
+    assert taint_gate.read_decision(EASYGO, "easygo") == "allow"
 
 
 def test_private_read_cross_context_denied(taint_gate):
@@ -19,36 +22,9 @@ def test_private_read_unresolved_session_denied(taint_gate):
     assert taint_gate.read_decision(JOURNAL, None) == "deny"
 
 
-def test_nonprivate_read_always_allowed_never_taints(taint_gate):
+def test_nonprivate_read_always_allowed(taint_gate):
     assert taint_gate.read_decision(PKB, "personal") == "allow"
     assert taint_gate.read_decision(TECH, "easygo") == "allow"
-
-
-# --- writes ----------------------------------------------------------------
-def test_org_write_same_context_clean_allowed(taint_gate):
-    assert taint_gate.write_decision(PKB, "easygo", tainted=False) == "allow"
-
-
-def test_org_write_same_context_tainted_asks(taint_gate):
-    assert taint_gate.write_decision(PKB, "easygo", tainted=True) == "ask"
-
-
-def test_org_write_cross_context_clean_allowed_for_audit(taint_gate):
-    # #29: gating moved to push time — a clean cross-context org write is
-    # allowed, distinguished so main() can audit-log it.
-    assert taint_gate.write_decision(PKB, "personal", tainted=False) == "allow-cross-context"
-
-
-def test_org_write_cross_context_tainted_still_asks(taint_gate):
-    # The taint backstop survives #29: private content already in-context
-    # is the one flow push-time review cannot catch.
-    assert taint_gate.write_decision(PKB, "personal", tainted=True) == "ask"
-
-
-def test_writedown_into_private_always_allowed(taint_gate):
-    # session capture / worklog into a private vault, even cross-context
-    assert taint_gate.write_decision(JOURNAL, "easygo", tainted=True) == "allow"
-    assert taint_gate.write_decision(TECH, "easygo", tainted=True) == "allow"
 
 
 # --- directionality heuristic ----------------------------------------------
@@ -80,3 +56,18 @@ def test_bash_reads_private_conservative(taint_gate):
     assert taint_gate.bash_reads_private(f"cat {R}/x.md", [R]) is True
     assert taint_gate.bash_reads_private(f"echo hi >> {R}/log.md", [R]) is False
     assert taint_gate.bash_reads_private("ls /tmp", [R]) is False
+
+
+def test_the_gate_decides_bash_reads_with_bash_reads_private(taint_gate, monkeypatch):
+    """evaluate() is what the hook runs; it must ask bash_reads_private, so
+    the test above is a test of production behaviour."""
+    asked = []
+
+    def spy(command, roots):
+        asked.append((command, list(roots)))
+        return True
+
+    monkeypatch.setattr(taint_gate, "bash_reads_private", spy)
+    hit = taint_gate.evaluate("Bash", {}, "true", [JOURNAL, TECH], "easygo", "/repo")
+    assert hit is JOURNAL
+    assert asked == [("true", ["/vaults/journal"])]  # private vaults only
