@@ -90,10 +90,13 @@ export function stagedSnapshot(files, merging = false) {
 }
 
 // The note when a queued commit doesn't run (queuedCommit's outcome), with the real reason.
-// The inputs are commitRequest's. A dropped one is kept per folder and shown on return.
-export function notCommitted(outcome, { message, staged, merging, conflicts, root }) {
+// The inputs are commitRequest's, plus lookingUp: no read could start after the press, because
+// the folder in focus had no known root yet (nothing failed). A dropped one is kept per folder
+// and shown on return.
+export function notCommitted(outcome, { message, staged, merging, conflicts, root, lookingUp = false }) {
   if (outcome === "drop") return "Not committed: you switched folders before it could run.";
   if (outcome === "changed") return "Not committed: what's staged changed while it waited. Check it and commit again.";
+  if (outcome === "unread" && lookingUp) return "Not committed: git wasn't read, because the folder in focus was being looked up. Try again.";
   if (outcome === "unread") return "Not committed: git couldn't be read to check what's staged. Try again.";
   if (outcome !== "refused") return null;
   const why = !root ? "this folder is no longer a git repository"

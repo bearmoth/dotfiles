@@ -211,6 +211,13 @@ test("notCommitted: git couldn't be read after the press", () => {
   assert.equal(notCommitted("unread", ready), "Not committed: git couldn't be read to check what's staged. Try again.");
 });
 
+test("notCommitted: no read could start because the folder is still being looked up: say that, not that git failed", () => {
+  const inputs = { message: "m", staged: 1, merging: false, conflicts: 0, root: "/r" };
+  assert.equal(notCommitted("unread", { ...inputs, lookingUp: true }), "Not committed: git wasn't read, because the folder in focus was being looked up. Try again.");
+  assert.match(notCommitted("unread", inputs), /git couldn't be read/);
+  assert.equal(notCommitted("refused", { ...inputs, staged: 0, lookingUp: true }), "Not committed: nothing is staged any more.", "only the unread refusal is reworded");
+});
+
 // withWhy: a note from during the wait (a stage that failed: index.lock) is kept, not replaced.
 test("withWhy: keeps the reason that arrived during the wait in front of the not-committed note", () => {
   const failed = "Stage failed: index.lock exists";

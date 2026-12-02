@@ -444,7 +444,11 @@ export default class Changes extends View {
     if (this.queued) {
       const asked = this.queued; this.queued = null;
       // The message is the one at the press: what Phil types while it waits is for the next commit.
-      const inputs = { ...this.commitInputs(), message: asked.message };
+      // lookingUp: no read was begun after the press. With a commit allowed, only one thing stops a
+      // refresh from starting its read: the folder in focus has no known root yet (at the press, or
+      // when the read running then had landed). A read that was begun and not confirmed (it failed,
+      // or its answer was thrown away) is not this.
+      const inputs = { ...this.commitInputs(), message: asked.message, lookingUp: this.reads === asked.after };
       const next = queuedCommit({ sameVisit: asked.context === this.context, loading: this.loading, state: commitRequest(inputs), confirmed: this.confirmed > asked.after, stagedThen: asked.staged, stagedNow: stagedSnapshot(this.files, this.merging) });
       if (next === "wait") this.queued = asked;
       else if (next === "commit") this.runCommit(cx, asked.message);
