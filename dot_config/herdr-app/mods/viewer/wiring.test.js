@@ -9,7 +9,7 @@ const stub = (f) => new URL(`../changes-view/testing/${f}`, import.meta.url).hre
 const stubs = { herdr: stub("herdr.js"), "gpui-kit": stub("gpui.js"), "gpui-base": stub("gpui.js") };
 registerHooks({ resolve: (spec, context, next) => (stubs[spec] ? { url: stubs[spec], shortCircuit: true } : next(spec, context)) });
 const { default: Viewer } = await import("./main.js");
-const { world, reset, release, shared } = await import("../changes-view/testing/herdr.js");
+const { world, reset, release, shared, setShared } = await import("../changes-view/testing/herdr.js");
 const { runtime } = await import("../changes-view/testing/gpui.js");
 const { history } = await import("./signals.js");
 
@@ -73,5 +73,26 @@ test("a hunk in a folder on another machine: the signals carry the machine, so t
   ui.rt.call((cx) => ui.v.applyHunk({ ...it, on: "box" }, { staged: false, hunk: 0 }, "stage", cx)); await settle();
   assert.equal(ui.sent("git.stage")[0].on, "box"); assert.equal(ui.sent("git.changed")[0].on, "box");
   assert.equal(world.log.find((l) => l.cmd === "apply").on, "box");
+  ui.done();
+});
+
+// A split from the diff pane (dotfiles#65 C16).
+test("the split key in the focused diff pane opens a terminal in the repo it shows, not wherever herdr would start one", async () => {
+  const ui = await boot();
+  setShared("viewer.items", { v1: it }); setShared("viewer.tabs", { t1: "v1" });
+  world.panes = [{ pane: "p-term", tab: "t1", cwd: "/elsewhere" }, { pane: "p-view", tab: "t1", mod: "viewer" }];
+  world.focused = { pane: "p-view", tab: "t1" };
+  ui.v.command("split-down");
+  assert.deepEqual(world.ran, [{ name: "terminal.open", args: { folder: "/A", place: "down" } }]);
+  ui.done();
+});
+
+test("the split key reaching a viewer copy whose pane isn't focused does nothing", async () => {
+  const ui = await boot();
+  setShared("viewer.items", { v1: it }); setShared("viewer.tabs", { t1: "v1" });
+  world.panes = [{ pane: "p-term", tab: "t1", cwd: "/elsewhere" }, { pane: "p-view", tab: "t1", mod: "viewer" }];
+  world.focused = { pane: "p-term", tab: "t1" };
+  ui.v.command("split-down");
+  assert.deepEqual(world.ran, []);
   ui.done();
 });

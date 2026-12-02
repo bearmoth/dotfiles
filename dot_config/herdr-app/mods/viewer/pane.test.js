@@ -1,7 +1,7 @@
 // node --test mods/viewer  (pure helpers only)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loads, clampScroll, overlayRows, watchItem, reloadFailed } from "./pane.js";
+import { loads, clampScroll, overlayRows, watchItem, reloadFailed, splitCommand } from "./pane.js";
 
 test("loads: one that finishes after a later one was used is thrown away", () => {
   const l = loads();
@@ -166,4 +166,34 @@ test("watchItem: a diff's reload that throws is reported like a file's (through 
   h.end(); await settle();
   f.fire("/main/.git/worktrees/wt", ["/main/.git/worktrees/wt/index"]); await settle();
   assert.deepEqual(faults, ["Error: boom"]);
+});
+
+// A split from the diff pane (dotfiles#65 C16): herdr starts a split's terminal in the space's
+// first folder when the pane split is a mod's, so the viewer opens the terminal itself.
+const here = {
+  vid: "v1", item: { kind: "diff", root: "/repo", rel: "a.js", on: null },
+  tabs: { t1: "v1", t2: "v2" },
+  panes: [{ pane: "p-term", tab: "t1", cwd: "/elsewhere" }, { pane: "p-view", tab: "t1", mod: "viewer" }, { pane: "p-other", tab: "t2", mod: "viewer" }],
+  focused: { pane: "p-view", tab: "t1" },
+};
+
+test("splitCommand: a split from the focused diff pane opens a terminal beside it, in the repo it shows", () => {
+  assert.deepEqual(splitCommand("split-down", here), { name: "terminal.open", args: { folder: "/repo", place: "down" } });
+  assert.deepEqual(splitCommand("split-right", here), { name: "terminal.open", args: { folder: "/repo", place: "right" } });
+});
+
+test("splitCommand: only the copy whose pane has the keyboard answers", () => {
+  assert.equal(splitCommand("split-down", { ...here, vid: "v2" }), null, "another tab's viewer");
+  assert.equal(splitCommand("split-down", { ...here, focused: { pane: "p-term", tab: "t1" } }), null, "a terminal has it");
+  assert.equal(splitCommand("split-down", { ...here, focused: null }), null);
+  assert.equal(splitCommand("split-down", { ...here, tabs: undefined }), null, "this copy isn't in a tab it knows of");
+});
+
+test("splitCommand: with nothing shown there is no folder to give: an ordinary split of this pane", () => {
+  assert.deepEqual(splitCommand("split-down", { ...here, item: null }), { name: "pane.split", args: { direction: "down", pane: "p-view" } });
+});
+
+test("splitCommand: other commands are not its business", () => {
+  assert.equal(splitCommand("focus", here), null);
+  assert.equal(splitCommand("split-up", here), null);
 });

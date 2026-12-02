@@ -410,6 +410,15 @@ then hand-tested by Phil on the combined branch (lazygit, an agent's worktree, a
   `pane.js`, tested with a fake `cx` that expires the way herdr's does). Neither `herdr-app
   check` nor `herdr-app status` can catch this kind: check never opens a diff, and a swallowed
   task error never reaches status.
+- **A split from the diff pane started its terminal in the wrong folder** (2026-12-02, C16).
+  herdr gives a split's new terminal the focused terminal's folder; a mod pane has none, and
+  herdr then uses the folder the space was made in. In the Journal space that was another
+  project. Phil confirmed it in two spaces. The fix is on our side: `keys.json` sends the two
+  split keys, while the viewer has the keyboard, to the viewer, which runs `terminal.open` with
+  the repo root of what it shows and the same placing (`splitCommand` in `pane.js`). Only the
+  copy whose pane is focused answers. With nothing shown it splits as before. Not fixed, because
+  they belong to herdr's own mods: the split buttons in a pane's header and the pane menu still
+  start in the space's folder when used on the diff pane.
 - **A fault around the folder watch is now said** (2026-12-02, follow-up A5). Two places lost
   errors. Both panes wrapped their watch in one `catch {}` meant for "herdr took the watch
   back", and it also swallowed an error thrown by the reload the watch triggers. And the diff

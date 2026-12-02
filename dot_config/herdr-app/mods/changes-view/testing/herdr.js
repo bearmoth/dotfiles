@@ -19,7 +19,7 @@ export const world = {};
 const store = new Map();
 export function reset(repos, cwd = Object.keys(repos)[0]) {
   store.clear();
-  Object.assign(world, { cwd, repos, hold: new Set(), held: { status: [], write: [], root: [], top: [], merge: [], commit: [], apply: [] }, space: "space", props: null, machine: null, fail: new Set(), locks: {}, merging: {}, mergeMsg: {}, inside: {}, log: [], watchers: [] });
+  Object.assign(world, { cwd, repos, hold: new Set(), held: { status: [], write: [], root: [], top: [], merge: [], commit: [], apply: [] }, space: "space", props: null, panes: null, focused: null, ran: [], machine: null, fail: new Set(), locks: {}, merging: {}, mergeMsg: {}, inside: {}, log: [], watchers: [] });
 }
 // Let the oldest held call of a kind answer: "status", "write" (add or unstage), "root" (the folder's
 // root lookup), "top" and "merge" (the first and the last read of a refresh), "commit", "apply" (the
@@ -31,10 +31,13 @@ export const fire = (path, batch) => { const w = world.watchers.findLast((x) => 
 
 export const shared = (k) => store.get(k), setShared = (k, v) => { store.set(k, v); };
 export const spaces = () => [{ active: true, id: world.space, machine: world.machine, folder: world.cwd }];
-export const focused = () => ({ pane: "p1", tab: "t1", cwd: world.cwd });
-export const panes = () => [{ pane: "p1", tab: "t1", cwd: world.cwd }];
+// One terminal pane in one tab, unless a test sets world.panes / world.focused itself.
+export const focused = () => world.focused ?? { pane: "p1", tab: "t1", cwd: world.cwd };
+export const panes = () => world.panes ?? [{ pane: "p1", tab: "t1", cwd: world.cwd }];
 export const props = () => world.props, settings = () => ({ font_size: 11 });
-export const theme = () => ({}), run = () => {}, checking = () => true, nextCommand = () => new Promise(() => {});
+export const theme = () => ({}), checking = () => true, nextCommand = () => new Promise(() => {});
+// Commands the mod ran (herdr's run): kept in world.ran, not carried out.
+export const run = (name, args) => { world.ran.push({ name, args }); };
 // The only file there is to read: a merge's message (world.mergeMsg[folder]).
 export const readTextFile = async (path) => (path.endsWith("/.git/MERGE_MSG") ? world.mergeMsg[path.slice(0, -"/.git/MERGE_MSG".length)] ?? null : null), writeTextFile = async () => {};
 export function watchFolder(path) {

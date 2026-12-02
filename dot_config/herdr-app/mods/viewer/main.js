@@ -3,11 +3,11 @@
 // it shows lives in shared "viewer.items"[vid], so the same pane can be pointed at a new file.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { props, shared, setShared, exec, readTextFile, writeTextFile, watchFolder, theme, settings, nextCommand, checking } from "herdr";
+import { props, shared, setShared, exec, readTextFile, writeTextFile, watchFolder, theme, settings, nextCommand, checking, run, panes, focused } from "herdr";
 import { SECTION, countLines, diffRows, sectionAt, conflictLines, capLines, resolveBlock, splitPatch, hunkPatch, hunkApply, sideBySide } from "./diff.js";
 import { makeTracer } from "./stagelog.js";
 import { signal, latest, since, sameRepo, covers, gitError } from "./signals.js";
-import { loads, clampScroll, overlayRows, watchItem, reloadFailed } from "./pane.js";
+import { loads, clampScroll, overlayRows, watchItem, reloadFailed, splitCommand } from "./pane.js";
 import { stageState, wantStage, stageArgs, isConflict, hasMarkers } from "./staging.js";
 import { clampShift, sideways, thumb, limits, drawShift } from "./hscroll.js";
 
@@ -52,9 +52,16 @@ export default class Viewer extends View {
     // Enter in Files/Changes opens with focus: true, and the content takes the keyboard once loaded.
     this.handle = cx.focus_handle(); this.dscroll = VirtualListScrollHandle.new(); this.src = `v${Math.random().toString(36).slice(2, 10)}`; this.seenGit = latest(shared("git.changed")); this.dline = 0; this.wantFocus = false; this.loads = loads();
     if (!checking()) cx.spawn(async cx => {
-      for (;;) { if (await nextCommand() === "focus") this.takeKeys(); cx.notify(); }
+      for (;;) { const c = await nextCommand(); if (c === "focus") this.takeKeys(); else this.command(c); cx.notify(); }
     });
     if (!checking()) this.trace.prune(); // stage log: drop what is past its window (temporary, stagelog.js)
+  }
+
+  // A key command for this mod other than "focus" (keys.json "mod:viewer"): the split keys, which
+  // open a terminal in the repo this pane shows (pane.js).
+  command(c) {
+    const r = splitCommand(c, { vid: this.vid, item: this.item(), tabs: shared("viewer.tabs"), panes: panes(), focused: focused() });
+    if (r) run(r.name, r.args);
   }
 
   // Give the keyboard to what's shown; if it's still loading, take it when it arrives.
