@@ -87,13 +87,13 @@ test("the split key in the focused diff pane opens a terminal in the repo it sho
   ui.done();
 });
 
-test("the split key reaching a viewer copy whose pane isn't focused does nothing", async () => {
+test("the split key reaching the tab's viewer while herdr has a terminal focused: herdr's own split runs", async () => {
   const ui = await boot();
   setShared("viewer.items", { v1: it }); setShared("viewer.tabs", { t1: "v1" });
   world.panes = [{ pane: "p-term", tab: "t1", cwd: "/elsewhere" }, { pane: "p-view", tab: "t1", mod: "viewer" }];
   world.focused = { pane: "p-term", tab: "t1" };
   ui.v.command("split-down");
-  assert.deepEqual(world.ran, []);
+  assert.deepEqual(world.ran, [{ name: "pane.split", args: { direction: "down" } }]);
   ui.done();
 });
 
@@ -139,11 +139,23 @@ test("a split that works after one herdr refused clears the failure from the hea
 
 test("a focus command that throws is not called a split failure, and the loop goes on", async () => {
   const ui = await live();
-  ui.v.takeKeys = () => { throw new Error("no handle"); };
+  const takeKeys = ui.v.takeKeys; ui.v.takeKeys = () => { throw new Error("no handle"); };
   send("focus"); await settle();
   assert.equal(ui.v.stageError, "Key command failed: no handle");
+  ui.v.takeKeys = takeKeys; send("focus"); await settle();
+  assert.equal(ui.v.stageError, null, "the next key command that works clears it");
   send("split-down"); await settle();
   assert.equal(world.ran.length, 1);
+  ui.done();
+});
+
+test("a key command that fails doesn't replace a stage failure already in the header", async () => {
+  const ui = await live();
+  ui.v.stageError = "Stage failed: index.lock held (git busy?) · try again";
+  world.fail.add("run"); send("split-down"); await settle();
+  assert.equal(ui.v.stageError, "Stage failed: index.lock held (git busy?) · try again");
+  world.fail.clear(); send("split-down"); await settle();
+  assert.equal(ui.v.stageError, "Stage failed: index.lock held (git busy?) · try again");
   ui.done();
 });
 
@@ -152,5 +164,24 @@ test("a plain file shown in the viewer (from Files): the split opens in the root
   setShared("viewer.items", { v1: { kind: "file", root: "/some/folder", abs: "/some/folder/notes.txt", rel: "notes.txt", on: null } });
   send("split-right"); await settle();
   assert.deepEqual(world.ran, [{ name: "terminal.open", args: { folder: "/some/folder", place: "right" } }]);
+  ui.done();
+});
+
+test("a stage failure that replaced a split failure in the header is not cleared by the next key command", async () => {
+  const ui = await live();
+  world.fail.add("run"); send("split-down"); await settle();
+  ui.v.stageError = "Stage failed: index.lock held (git busy?) · try again"; // a stage click since
+  world.fail.clear(); send("split-down"); await settle();
+  assert.equal(ui.v.stageError, "Stage failed: index.lock held (git busy?) · try again");
+  ui.done();
+});
+
+test("a second key command failure replaces the first in the header", async () => {
+  const ui = await live();
+  world.fail.add("run"); send("split-down"); await settle();
+  const takeKeys = ui.v.takeKeys; ui.v.takeKeys = () => { throw new Error("no handle"); };
+  send("focus"); await settle();
+  assert.equal(ui.v.stageError, "Key command failed: no handle");
+  ui.v.takeKeys = takeKeys;
   ui.done();
 });

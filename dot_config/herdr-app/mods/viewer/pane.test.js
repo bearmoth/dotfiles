@@ -183,23 +183,41 @@ test("splitCommand: a split from the focused diff pane opens a terminal beside i
   assert.deepEqual(splitCommand("split-right", here), { name: "terminal.open", args: { folder: "/repo", place: "right" } });
 });
 
-test("splitCommand: only the copy whose pane has the keyboard answers", () => {
-  assert.equal(splitCommand("split-down", { ...here, vid: "v2" }), null, "another tab's viewer");
-  assert.equal(splitCommand("split-down", { ...here, focused: { pane: "p-term", tab: "t1" } }), null, "a terminal has it");
-  assert.equal(splitCommand("split-down", { ...here, focused: null }), null);
-  assert.equal(splitCommand("split-down", { ...here, tabs: undefined, focused: { pane: null, tab: "t1" } }), null, "no pane is focused (a layout terminal block)");
+test("splitCommand: one copy answers, the one that owns the focused tab's viewer", () => {
+  assert.equal(splitCommand("split-down", { ...here, vid: "v2" }), null, "another tab's viewer: t1's answers");
+  assert.equal(splitCommand("split-down", { ...here, focused: null }), null, "nothing is focused");
+  assert.equal(splitCommand("split-down", { ...here, focused: { pane: "p-x", tab: null } }), null, "no tab to go by");
 });
 
-test("splitCommand: a copy that can't find its own pane still splits when a viewer pane nobody claims is focused (never a dead key)", () => {
-  const lost = { ...here, vid: "v9", tabs: { t2: "v2" } }; // this copy is in no tab it knows of; t1's viewer has no owner
-  assert.deepEqual(splitCommand("split-down", lost), { name: "pane.split", args: { direction: "down", pane: "p-view" } });
-  assert.equal(splitCommand("split-down", { ...lost, tabs: { t1: "v1", t2: "v2" } }), null, "t1's viewer has an owner: that copy answers");
-  assert.equal(splitCommand("split-down", { ...lost, focused: { pane: "p-term", tab: "t1" } }), null, "a terminal is focused");
-});
-
-test("splitCommand: with nothing shown there is no folder to give: an ordinary split of this pane", () => {
+test("splitCommand: with no root to give it splits its own pane as herdr would", () => {
   assert.deepEqual(splitCommand("split-down", { ...here, item: null }), { name: "pane.split", args: { direction: "down", pane: "p-view" } });
   assert.deepEqual(splitCommand("split-right", { ...here, item: { kind: "file", rel: "a.js" } }), { name: "pane.split", args: { direction: "right", pane: "p-view" } }, "an item with no root");
+});
+
+// The key was taken from herdr's own split, so wherever the viewer can't be sure, herdr's split runs.
+test("splitCommand: herdr says another pane of this tab (or none) is focused: herdr's own split, of whatever it has focused", () => {
+  assert.deepEqual(splitCommand("split-down", { ...here, focused: { pane: "p-term", tab: "t1" } }), { name: "pane.split", args: { direction: "down" } });
+  assert.deepEqual(splitCommand("split-right", { ...here, focused: { pane: null, tab: "t1" } }), { name: "pane.split", args: { direction: "right" } });
+});
+
+test("splitCommand: two viewer panes in one tab: it can't tell which is its own, so it splits the focused one plainly", () => {
+  const two = { ...here, panes: [...here.panes, { pane: "p-view2", tab: "t1", mod: "viewer" }] };
+  assert.deepEqual(splitCommand("split-down", { ...two, focused: { pane: "p-view2", tab: "t1" } }), { name: "pane.split", args: { direction: "down", pane: "p-view2" } });
+  assert.deepEqual(splitCommand("split-down", two), { name: "pane.split", args: { direction: "down", pane: "p-view" } }, "never a terminal in what may be the other pane's folder");
+});
+
+test("splitCommand: a copy that is in no tab it knows of splits the focused viewer pane, if no copy owns that tab", () => {
+  const lost = { ...here, vid: "v9", tabs: { t2: "v2" } };
+  assert.deepEqual(splitCommand("split-down", lost), { name: "pane.split", args: { direction: "down", pane: "p-view" } });
+  assert.deepEqual(splitCommand("split-down", { ...lost, tabs: undefined }), { name: "pane.split", args: { direction: "down", pane: "p-view" } });
+  assert.equal(splitCommand("split-down", { ...lost, tabs: { t1: "v1", t2: "v2" } }), null, "t1's viewer has an owner: that copy answers");
+  assert.equal(splitCommand("split-down", { ...lost, focused: { pane: "p-term", tab: "t1" } }), null, "a terminal is focused: not a lost copy's business");
+  assert.equal(splitCommand("split-down", { ...here, vid: "v2", tabs: { t2: "v2" } }), null, "a copy that has a tab of its own leaves other tabs alone");
+});
+
+test("splitCommand: other commands are not its business", () => {
+  assert.equal(splitCommand("focus", here), null);
+  assert.equal(splitCommand("split-up", here), null);
 });
 
 test("splitCommand: every viewer command keys.json binds is one it answers", () => {
@@ -222,7 +240,3 @@ test("commandFailed: a refused split is named as one; any other key command isn'
   assert.equal(commandFailed("focus", new Error("boom")), "Key command failed: boom");
 });
 
-test("splitCommand: other commands are not its business", () => {
-  assert.equal(splitCommand("focus", here), null);
-  assert.equal(splitCommand("split-up", here), null);
-});

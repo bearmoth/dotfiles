@@ -76,28 +76,33 @@ export const reloadFailed = (e) => `Reload failed: ${String(e).replace(/^Error: 
 // split's new terminal the focused terminal's folder, and a mod pane has none, so it falls back
 // to the folder the space was made in, which may be another project entirely. So the pane opens
 // the terminal itself, beside it, in the root of what it shows (the repo root, inside a repo).
-// Returns the command to run ({ name, args }) or null: not a split, or not this copy's.
-// - Every viewer copy may hear the key, so only the one whose pane has the keyboard answers. Its
-//   pane is the viewer pane of the tab that holds its vid (open.js keeps one viewer a tab).
-// - With no root to give (nothing shown) it splits its own pane as herdr would.
-// - A copy that can't find its pane (its vid is in no tab) still splits the focused viewer pane,
-//   if no other copy owns that pane: the key was taken from herdr's own split, and must not go dead.
-//   (If the shared tab list were lost with several copies alive, and herdr hands the key to all of
-//   them, each would split once. Rather that than a dead key.)
-// tabs: shared "viewer.tabs" (tab -> vid); panes, focused: herdr's.
+// Returns the command to run ({ name, args }) or null: not a split, or another copy's to answer.
+//
+// The key was taken away from herdr's own split, so it must not go dead: wherever this can't be
+// sure, herdr's split runs instead. Shown copies of the mod may each hear the key, so exactly
+// one answers: the copy that owns the focused tab's viewer (shared "viewer.tabs": tab -> vid).
+// - Its pane is focused, it is the tab's only viewer pane, and it has a root: the terminal.
+// - Its pane is focused but there is no root (nothing shown), or the tab has two viewer panes
+//   (it can't tell which is its own): a plain split of the focused viewer pane.
+// - herdr reports some other pane of the tab, or none, as focused: herdr's own split, as it
+//   would have done without this.
+// - No copy owns the focused tab, and this copy is in no tab at all (it can't find its place):
+//   a plain split of the focused viewer pane. Several such copies would each split once.
+// Still dead: herdr hands the key to no shown copy, or reports no tab as focused, or the tab's
+// owner in the shared list is a copy that no longer exists. None has been seen in the app.
 export function splitCommand(command, { vid, item, tabs, panes, focused }) {
   const place = { "split-right": "right", "split-down": "down" }[command];
-  if (!place) return null;
-  const owners = tabs ?? {}, viewers = (panes ?? []).filter((p) => p.mod === "viewer");
-  const plain = (pane) => ({ name: "pane.split", args: { direction: place, pane } });
-  const tab = Object.keys(owners).find((t) => owners[t] === vid);
-  if (tab === undefined) {
-    const at = viewers.find((p) => p.pane === focused?.pane);
-    return at && !owners[at.tab] ? plain(at.pane) : null;
+  const tab = focused?.tab;
+  if (!place || !tab) return null;
+  const owners = tabs ?? {}, viewers = (panes ?? []).filter((p) => p.mod === "viewer" && p.tab === tab);
+  const at = viewers.find((p) => p.pane === focused.pane);
+  const plain = (pane) => ({ name: "pane.split", args: { direction: place, ...(pane ? { pane } : {}) } });
+  if (owners[tab] === vid) {
+    if (!at) return plain();
+    return viewers.length === 1 && item?.root ? { name: "terminal.open", args: { folder: item.root, place } } : plain(at.pane);
   }
-  const mine = viewers.find((p) => p.tab === tab)?.pane;
-  if (!mine || focused?.pane !== mine) return null;
-  return item?.root ? { name: "terminal.open", args: { folder: item.root, place } } : plain(mine);
+  const lost = !Object.values(owners).includes(vid);
+  return lost && at && owners[tab] === undefined ? plain(at.pane) : null;
 }
 
 // The header's line for a key command that threw: a split herdr refused (say, the folder is gone),

@@ -413,17 +413,20 @@ then hand-tested by Phil on the combined branch (lazygit, an agent's worktree, a
 - **A split from the diff pane started its terminal in the wrong folder** (2026-12-02, C16).
   herdr gives a split's new terminal the focused terminal's folder; a mod pane has none, and
   herdr then uses the folder the space was made in. In the Journal space that was another
-  project. Phil confirmed it in two spaces. The fix is on our side: `keys.json` sends the two
-  split keys, while the viewer has the keyboard, to the viewer, which runs `terminal.open` with
-  the root of what it shows (the repo root, inside a repo) and the same placing (`splitCommand`
-  in `pane.js`). Only the copy whose pane is focused answers. With no root to give, or for a
-  copy that can't tell which pane is its own, it splits the pane as herdr would, so the key
-  never goes dead. If running the split throws (herdr refusing it, the folder gone), that is said
-  in the viewer's header and cleared by the next split that works; whether herdr throws there
-  or only shows its own message hasn't been seen. Not
-  fixed, because they belong to herdr's own mods: the split buttons in a pane's header and the
-  pane menu still start in the space's folder when used on the diff pane. Not yet seen in the
-  app; what to check by hand is in the PR.
+  project. Phil confirmed it in two spaces, and that the repo root is the folder he wants. The
+  fix is on our side: `keys.json` sends the two split keys, while the viewer has the keyboard,
+  to the viewer, which runs `terminal.open` with the root of what it shows (the repo root,
+  inside a repo) and the same placing (`splitCommand` in `pane.js`). One copy answers: the one
+  that owns the focused tab's viewer. Wherever it can't be sure (no root to give, two viewer
+  panes in the tab, herdr reporting another pane as focused, a copy that can't find its place)
+  it falls back to an ordinary split, so the key the viewer took over doesn't go dead on those
+  paths. It would still go dead if herdr handed the key to no shown copy, or reported no tab as
+  focused; neither has been seen. If running the split throws, that is said in the viewer's
+  header until the next key command that works (or anything else that resets that line: a
+  stage action, another file); whether herdr throws on a refused command hasn't been seen
+  either. Not fixed, because they belong to herdr's own mods: the
+  split buttons in a pane's header and the pane menu still start in the space's folder when
+  used on the diff pane. Not yet run in the app; what to check by hand is in the PR.
 - **A fault around the folder watch is now said** (2026-12-02, follow-up A5). Two places lost
   errors. Both panes wrapped their watch in one `catch {}` meant for "herdr took the watch
   back", and it also swallowed an error thrown by the reload the watch triggers. And the diff

@@ -50,13 +50,20 @@ export default class Viewer extends View {
     // Keyboard: focusable (mod.json), so cmd-h/l (pane.go) sends "focus". A file hands it to the
     // editor (a text cursor, arrow keys); a diff keeps it here and moves a line cursor (j/k, arrows).
     // Enter in Files/Changes opens with focus: true, and the content takes the keyboard once loaded.
-    this.handle = cx.focus_handle(); this.dscroll = VirtualListScrollHandle.new(); this.src = `v${Math.random().toString(36).slice(2, 10)}`; this.seenGit = latest(shared("git.changed")); this.dline = 0; this.wantFocus = false; this.loads = loads();
+    this.handle = cx.focus_handle(); this.dscroll = VirtualListScrollHandle.new(); this.src = `v${Math.random().toString(36).slice(2, 10)}`; this.seenGit = latest(shared("git.changed")); this.dline = 0; this.wantFocus = false; this.loads = loads(); this.keyError = null;
     if (!checking()) cx.spawn(async cx => {
       for (;;) {
         const c = await nextCommand();
         // A command that throws must not end this loop (herdr would swallow it, and the pane would
-        // stop answering "focus"): it is said in the header instead.
-        try { if (c === "focus") this.takeKeys(); else this.command(c); } catch (e) { this.stageError = this.keyError = commandFailed(c, e); }
+        // stop answering "focus"): it is said in the header instead, unless a stage failure is there
+        // already, and taken off again by the next key command that works.
+        try {
+          if (c === "focus") this.takeKeys(); else this.command(c);
+          if (this.keyError && this.stageError === this.keyError) this.stageError = null;
+          this.keyError = null;
+        } catch (e) {
+          if (!this.stageError || this.stageError === this.keyError) this.stageError = this.keyError = commandFailed(c, e);
+        }
         cx.notify();
       }
     });
@@ -64,14 +71,10 @@ export default class Viewer extends View {
   }
 
   // A key command for this mod other than "focus" (keys.json "mod:viewer"): the split keys, which
-  // open a terminal in the root of what this pane shows (pane.js). One that goes through takes an
-  // earlier key command's failure off the header (and nothing else: a stage failure stays).
+  // open a terminal in the root of what this pane shows (pane.js).
   command(c) {
     const r = splitCommand(c, { vid: this.vid, item: this.item(), tabs: shared("viewer.tabs"), panes: panes(), focused: focused() });
-    if (!r) return;
-    run(r.name, r.args);
-    if (this.keyError && this.stageError === this.keyError) this.stageError = null;
-    this.keyError = null;
+    if (r) run(r.name, r.args);
   }
 
   // Give the keyboard to what's shown; if it's still loading, take it when it arrives.
