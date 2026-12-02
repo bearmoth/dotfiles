@@ -65,7 +65,7 @@ test("a press commits what's staged, with the message, after a read begun at the
   ui.done();
 });
 
-test("the read after the press fails: nothing is committed on what the boxes showed", async () => {
+test("the read after the press fails while nothing is being looked up: the reason is that git couldn't be read", async () => {
   const ui = await boot(two());
   world.fail.add("status"); ui.press(); await settle();
   assert.equal(commits().length, 0);
@@ -259,7 +259,7 @@ test("a press when no read can start (the folder's root is still being looked up
   world.hold.add("root"); world.cwd = "/never-resolves"; // moved, and the panel hasn't caught up
   ui.press(); await settle();
   assert.equal(commits().length, 0);
-  assert.match(ui.c.note, /^Not committed: /); assert.equal(ui.committing(), false);
+  assert.equal(ui.c.note, "Not committed: the folder in focus is still being looked up. Try again in a moment."); assert.equal(ui.committing(), false);
   ui.done();
 });
 

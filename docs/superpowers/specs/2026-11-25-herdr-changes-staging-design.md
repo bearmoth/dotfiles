@@ -349,7 +349,8 @@ then hand-tested by Phil on the combined branch (lazygit, an agent's worktree, a
     fresh git read. It commits only once a read begun after the press has landed, no stage write is
     still running (the sidebar's in any folder, or a viewer file stage), and git has staged exactly
     what Phil saw. Otherwise it refuses with the reason: what's staged changed, git couldn't be read,
-    or Phil moved to another folder. A stage that failed meanwhile keeps its own note (a held
+    the folder in focus is still being looked up (2026-12-02, follow-up A8: this case used to
+    say git couldn't be read), or Phil moved to another folder. A stage that failed meanwhile keeps its own note (a held
     `index.lock`) in front of the refusal. (Two PR #100 reviews found a commit could run on ticks
     git hadn't made: after a failed stage, during a viewer stage, after a folder switch mid-write.)
   - **The message is the one in the box at the press** (2026-12-02, follow-up A1; before, it was
