@@ -361,11 +361,15 @@ then hand-tested by Phil on the combined branch (lazygit, an agent's worktree, a
     alike). If Phil has left the folder by then, the same is done to that folder's kept draft,
     and to the box if he is back. Emptying the box during the wait doesn't cancel the commit. A
     merge that ends or starts during the wait now counts as "what's staged changed", so a merge's
-    message can't go out on an ordinary commit. Known limits: a new message whose first lines
-    are the whole committed message loses those lines; a merge replaced by another merge during
-    the wait isn't noticed unless what's staged differs. Not yet seen in the app: whether
-    putting the kept text back moves the caret, or can overwrite a key pressed just as the commit
-    ends (the tests fake the text box).
+    message can't go out on an ordinary commit (the note still says "what's staged changed";
+    a press made before the sidebar has shown a merge that started elsewhere is refused once).
+    A commit git refuses says why in its folder even if Phil left and came back meanwhile.
+    Known limits: a second Cmd+Enter is ignored, without a note, from the first press until its
+    commit has ended, so a message fixed and pressed again during the wait isn't the one
+    committed; a new message whose first lines are the whole committed message loses those
+    lines; a merge replaced by another merge during the wait isn't noticed unless what's staged
+    differs. Not yet seen in the app: whether putting the kept text back moves the caret (the
+    tests fake the text box).
   - Known limit: a write herdr hasn't heard of can still go in if it lands between that read and
     `git commit`. Locally that is an instant (the folder watch forces another read for anything
     sooner). It is wider for a remote folder (no watch) and for a viewer hunk stage (it sends no

@@ -438,3 +438,31 @@ test("a merge commit with git's own message: text typed on during the wait is st
   assert.equal(ui.c.input.value(), "next");
   ui.done();
 });
+
+test("a key pressed just as the commit ends, before the box has told the view: it isn't overwritten", async () => {
+  const ui = await boot(two()); ui.type("fix the thing");
+  world.hold.add("commit"); ui.press(); await settle();
+  ui.type("fix the thing\nnext"); ui.c.input.set_value("fix the thing\nnext!"); // no change event yet for the "!"
+  release("commit"); await settle();
+  assert.equal(ui.c.input.value(), "next!"); assert.equal(ui.c.message, "next!");
+  ui.done();
+});
+
+test("a second press while the first still waits is ignored, even with the message edited: the first press's message is committed", async () => {
+  const ui = await boot(two()); ui.type("one");
+  world.hold.add("status"); ui.press(); await settle();
+  ui.type("two"); ui.press(); await settle();
+  world.hold.clear(); release("status"); await settle();
+  assert.deepEqual(commits().map((l) => l.message), ["one"]);
+  assert.equal(ui.c.input.value(), "two"); assert.equal(ui.c.note, null);
+  ui.done();
+});
+
+test("git refuses the commit after Phil left the folder and came back: the reason is shown", async () => {
+  const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, "/B": { "z.js": " M" } });
+  world.hold.add("commit"); world.fail.add("commit"); ui.press(); await settle();
+  await ui.go("/B"); await ui.go("/A");
+  release("commit"); await settle();
+  assert.match(ui.c.note, /^Commit failed: 1Password/); assert.equal(ui.c.input.value(), "msg");
+  ui.done();
+});

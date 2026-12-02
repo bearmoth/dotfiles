@@ -268,7 +268,12 @@ test("leftInBox: the box still holds what was committed: clear it", () => {
 test("leftInBox: typed on from a new line after the press: only the new text stays", () => {
   assert.equal(leftInBox("fix the thing", "fix the thing\n\nnext: tidy up"), "next: tidy up");
   assert.equal(leftInBox("fix the thing\n", "fix the thing\nnext"), "next");
-  assert.equal(leftInBox("  fix the thing ", " fix the thing \r\n next"), "next", "spaces round the committed text don't matter");
+  assert.equal(leftInBox("  fix the thing ", " fix the thing \r\nnext"), "next", "spaces round the committed text don't matter");
+});
+
+test("leftInBox: the kept text keeps its own indentation; a message with a body works the same", () => {
+  assert.equal(leftInBox("fix", "fix\n\n  - bullet\n  - two"), "  - bullet\n  - two");
+  assert.equal(leftInBox("fix\n\nbody", "fix\n\nbody\nmore"), "more");
 });
 
 test("leftInBox: carried on along the same line: can't be told from a new message that starts alike, so keep all of it", () => {
