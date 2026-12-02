@@ -1,10 +1,12 @@
 // A fake `herdr` for wiring.test.js: just enough of the runtime to drive main.js in node.
-// Not loaded by the app (mod.json names main.js only). What it models, and what it doesn't:
+// The app never loads it: a mod's entry is its main.js, and main.js doesn't import this.
+// What it models, and what it doesn't:
 // - git as one map per folder, path -> porcelain XY. `status` reads that map when it is CALLED and
 //   can be held (a slow read in a big repo) or made to fail; `add` / `restore --staged` take an
-//   index lock, can be held or made to fail, and `commit` fails while the lock is held, as git does;
-// - folders: every key of world.repos is its own repo root; anything else is "not a repository";
-// - shared values, and folder watches that a test fires by hand.
+//   index lock and can be held or made to fail; `commit` can be made to fail;
+// - folders: every key of world.repos is its own repo root (so a folder and its root are never
+//   told apart); anything else is "not a repository";
+// - shared values, and folder watches that a test fires by hand (fire).
 // It does not model rendering, focus, real timing, remote machines or git's own edge cases.
 export const world = {};
 const store = new Map();
@@ -16,6 +18,8 @@ export function reset(repos, cwd = Object.keys(repos)[0]) {
 // root lookup), "merge" (the MERGE_HEAD check, the last read of a refresh).
 export const release = (kind) => { const go = world.held[kind].shift(); if (!go) throw new Error(`nothing held: ${kind}`); go(); };
 export const commits = () => world.log.filter((l) => l.cmd === "commit" && l.ok);
+// The folder watch on `path` reports a batch of changed paths.
+export const fire = (path, batch) => { const w = world.watchers.findLast((x) => x.path === path); if (!w) throw new Error(`not watched: ${path}`); w.fire(batch); };
 
 export const shared = (k) => store.get(k), setShared = (k, v) => { store.set(k, v); };
 export const spaces = () => [{ active: true, id: world.space, machine: null, folder: world.cwd }];
@@ -47,7 +51,8 @@ export async function exec(cmd, args, opts = {}) {
   if (cmd !== "git") return ok();
   if (a[0] === "rev-parse" && a.includes("--show-toplevel")) {
     const both = a.includes("--absolute-git-dir");
-    return holdable(both ? "none" : "root", () => (world.repos[cwd] ? ok(both ? `${cwd}\n${cwd}/.git\n` : `${cwd}\n`) : no("fatal: not a git repository", 128)));
+    if (!world.repos[cwd]) return no("fatal: not a git repository", 128);
+    return both ? ok(`${cwd}\n${cwd}/.git\n`) : holdable("root", () => ok(`${cwd}\n`)); // alone: main.js's root lookup
   }
   if (a[0] === "rev-parse" && a.includes("MERGE_HEAD")) return holdable("merge", () => (world.merging[cwd] ? ok("m123\n") : no()));
   if (a[0] === "rev-parse" && a.includes("--git-path")) return no();
@@ -74,7 +79,6 @@ export async function exec(cmd, args, opts = {}) {
   }
   if (a[0] === "commit") {
     const message = a[a.indexOf("-m") + 1];
-    if (world.locks[cwd]) { world.log.push({ cmd: "commit", cwd, message, ok: false }); return lockErr(cwd); }
     if (world.fail.has("commit")) { world.log.push({ cmd: "commit", cwd, message, ok: false }); return no("error: 1Password: agent returned an error\nfatal: failed to write commit object", 128); }
     const files = stagedOf(repo);
     world.log.push({ cmd: "commit", cwd, message, files, merge: Boolean(world.merging[cwd]), ok: true });

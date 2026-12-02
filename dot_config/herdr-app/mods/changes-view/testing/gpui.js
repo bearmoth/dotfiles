@@ -12,27 +12,30 @@ export const TextareaState = { new: () => {
 } };
 
 // herdr's rule for a `cx`: valid only during the call that handed it over. One handed to a
-// `cx.spawn` or timer callback stays valid for that callback, awaits included. Using one after
-// its call has returned throws, as herdr does; errors in spawned tasks are swallowed there, so
-// here they are collected in `errors` for the test to check.
+// `cx.spawn` callback is valid for that task, awaits included. Using one after its call has
+// returned throws, as herdr does. Here a spawned task's cx also dies when the task ends: whether
+// herdr's does isn't known, and the stricter rule catches a task borrowing another's cx. Errors
+// in spawned tasks are swallowed by herdr, so here they are collected in `errors` for the test
+// to check. Timers (cx.timer.after / every) are accepted and never run.
 export function runtime() {
-  const errors = [], timers = [];
-  const make = (lasting) => {
+  const errors = [];
+  const make = () => {
     let live = true;
     const use = (what) => { if (!live) throw new Error(`cx is no longer valid (${what})`); };
     const cx = {
       notify() { use("notify"); }, stop_propagation() { use("stop_propagation"); },
-      spawn(fn) { use("spawn"); Promise.resolve().then(() => fn(make(true).cx)).catch((e) => errors.push(e)); },
+      spawn(fn) {
+        use("spawn"); const task = make();
+        Promise.resolve().then(async () => { try { await fn(task.cx); } catch (e) { errors.push(e); } finally { task.end(); } });
+      },
       focus_handle: () => ({ focus() {}, is_focused: () => false }), bind_keys() {},
-      timer: { after(ms, fn) { use("timer.after"); timers.push({ ms, fn }); }, every() { use("timer.every"); } },
+      timer: { after() { use("timer.after"); }, every() { use("timer.every"); } },
     };
-    return { cx, end() { if (!lasting) live = false; } };
+    return { cx, end() { live = false; } };
   };
   return {
     errors,
     // One call from herdr into the view (a click, a key, init): its cx dies when the call returns.
-    call(fn) { const c = make(false); try { return fn(c.cx); } finally { c.end(); } },
-    // Run the timers set so far (cx.timer.after), each with its own cx.
-    runTimers() { for (const t of timers.splice(0)) t.fn(make(true).cx); },
+    call(fn) { const c = make(); try { return fn(c.cx); } finally { c.end(); } },
   };
 }

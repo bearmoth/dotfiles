@@ -1,7 +1,12 @@
 // The commit wiring in main.js, driven in node with herdr and gpui faked (testing/). commitbox.js
 // and optimistic.js hold the decisions and have their own tests; this checks that main.js feeds
 // them the right facts at the right moments: what a press records, which read confirms it, what
-// runs when. Limits: no rendering, no real git or timing, no focus. See testing/herdr.js.
+// runs when. Needs Node 22.15 or later (module.registerHooks). Limits:
+// - no rendering, focus, real git or real timing (testing/herdr.js says what the fake git models);
+// - the viewer's signals are handed to heard() by hand: render's reading of the shared values
+//   (since(), the timer that calls heard) and the viewer's own signal shape aren't exercised;
+// - every fake folder is its own repo root, so mixing up a folder and its root wouldn't show;
+// - main.js keeps module state (the folder roots it has looked up) across the tests in this file.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
@@ -10,7 +15,7 @@ const stub = (f) => new URL(`./testing/${f}`, import.meta.url).href;
 const stubs = { herdr: stub("herdr.js"), "gpui-kit": stub("gpui.js"), "gpui-base": stub("gpui.js") };
 registerHooks({ resolve: (spec, context, next) => (stubs[spec] ? { url: stubs[spec], shortCircuit: true } : next(spec, context)) });
 const { default: Changes } = await import("./main.js");
-const { world, reset, release, commits } = await import("./testing/herdr.js");
+const { world, reset, release, commits, fire } = await import("./testing/herdr.js");
 const { runtime } = await import("./testing/gpui.js");
 
 const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r)); };
@@ -18,7 +23,7 @@ const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((r) 
 async function boot(repos, { merging } = {}) {
   reset(repos); if (merging) world.merging[world.cwd] = true;
   const rt = runtime(), c = new Changes();
-  c.dirStates = new Map(); // render fills this; nothing renders here
+  c.dirStates = new Map(); // render fills this (stage() hands it to the stage log); nothing renders here
   rt.call((cx) => c.init({}, cx)); await settle();
   rt.call((cx) => c.refresh(cx)); await settle();
   const ui = {
@@ -30,7 +35,7 @@ async function boot(repos, { merging } = {}) {
     async go(cwd) { world.cwd = cwd; ui.refresh(); await settle(); ui.refresh(); await settle(); },
     hear(starts, ends) { rt.call((cx) => c.heard(starts, ends, cx)); },
     reads: () => world.log.filter((l) => l.cmd === "status").length,
-    button: () => (c.busy || c.queuedHere() ? "Committing…" : "Commit"),
+    committing: () => c.busy || c.queuedHere(), // what render shows as "Committing…"
     done() { assert.deepEqual(rt.errors.map(String), [], "no error in a spawned task"); },
   };
   ui.type("msg");
@@ -42,7 +47,7 @@ const two = () => ({ "/A": { "a.js": " M", "b.js": "M " } });
 
 test("a press commits what's staged, with the message, after a read begun at the press", async () => {
   const ui = await boot(two());
-  ui.press(); assert.equal(commits().length, 0, "never on the press itself"); assert.equal(ui.button(), "Committing…");
+  ui.press(); assert.equal(commits().length, 0, "never on the press itself"); assert.equal(ui.committing(), true);
   await settle();
   assert.deepEqual(world.log.map((l) => l.cmd), ["status", "commit", "status"]);
   assert.deepEqual(commits(), [{ cmd: "commit", cwd: "/A", message: "msg", files: ["b.js"], merge: false, ok: true }]);
@@ -55,7 +60,7 @@ test("the read after the press fails: nothing is committed on what the boxes sho
   world.fail.add("status"); ui.press(); await settle();
   assert.equal(commits().length, 0);
   assert.match(ui.c.note, /Not committed: git couldn't be read/);
-  assert.equal(ui.c.message, "msg"); assert.equal(ui.button(), "Commit");
+  assert.equal(ui.c.message, "msg"); assert.equal(ui.committing(), false);
   ui.done();
 });
 
@@ -68,6 +73,26 @@ test("a read already running at the press doesn't count: the commit waits for on
   assert.equal(ui.reads(), 2, "a second read was started");
   release("status"); await settle();
   assert.deepEqual(commits().map((l) => l.files), [["b.js"]]);
+  ui.done();
+});
+
+test("a read already running at the press lands, and the one begun after it fails: no commit", async () => {
+  const ui = await boot(two());
+  world.hold.add("status"); ui.refresh(); await settle();
+  ui.press(); await settle();
+  world.fail.add("status"); release("status"); await settle(); // the old read lands; the re-read fails
+  assert.equal(commits().length, 0, "the old read's answer is not a read since the press");
+  assert.match(ui.c.note, /Not committed: git couldn't be read/);
+  ui.done();
+});
+
+test("the folder watch fires while the press's read is in flight: one more read decides", async () => {
+  const ui = await boot(two());
+  world.hold.add("status"); ui.press(); await settle();
+  world.repos["/A"]["a.js"] = "M "; fire("/A", ["/A/.git/index"]); await settle(); // git add in a terminal, after status read the index
+  world.hold.clear(); release("status"); await settle();
+  assert.equal(commits().length, 0);
+  assert.match(ui.c.note, /what's staged changed/);
   ui.done();
 });
 
@@ -87,7 +112,7 @@ test("a press while a stage write runs waits for it, then commits what it staged
   const ui = await boot(two());
   world.hold.add("write"); ui.stage(["a.js"]); await settle();
   ui.press(); await settle();
-  assert.equal(commits().length, 0, "the tick is only a prediction"); assert.equal(ui.button(), "Committing…");
+  assert.equal(commits().length, 0, "the tick is only a prediction"); assert.equal(ui.committing(), true);
   release("write"); await settle();
   assert.deepEqual(commits().map((l) => l.files), [["a.js", "b.js"]]);
   ui.done();
@@ -135,6 +160,16 @@ test("a viewer write ends late in the read, after status has answered: still thr
   ui.done();
 });
 
+test("a viewer write ends late in the read and the re-read fails: the stale read confirms nothing", async () => {
+  const ui = await boot({ "/A": { "a.js": "MM", "b.js": "M " } });
+  world.hold.add("merge"); ui.press(); await settle();
+  ui.hear([], [viewer({ paths: ["a.js"] })]); await settle();
+  world.fail.add("status"); world.hold.clear(); release("merge"); await settle();
+  assert.equal(commits().length, 0);
+  assert.match(ui.c.note, /Not committed: git couldn't be read/);
+  ui.done();
+});
+
 test("switching folders while it waits drops the commit, and says so on return", async () => {
   const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, "/B": { "z.js": "M " } });
   world.hold.add("status"); ui.press(); await settle();
@@ -175,7 +210,7 @@ test("a press when no read can start (the folder's root is still being looked up
   world.hold.add("root"); world.cwd = "/C"; // moved, and the panel hasn't caught up
   ui.press(); await settle();
   assert.equal(commits().length, 0);
-  assert.match(ui.c.note, /^Not committed: /); assert.equal(ui.button(), "Commit");
+  assert.match(ui.c.note, /^Not committed: /); assert.equal(ui.committing(), false);
   ui.done();
 });
 
@@ -183,7 +218,15 @@ test("pressing twice commits once", async () => {
   const ui = await boot(two());
   world.hold.add("status"); ui.press(); ui.press(); await settle();
   world.hold.clear(); release("status"); await settle();
-  assert.equal(commits().length, 1);
+  assert.deepEqual(world.log.map((l) => l.cmd), ["status", "commit", "status"], "the second press started nothing");
+  ui.done();
+});
+
+test("a press clears the note left by something earlier", async () => {
+  const ui = await boot(two());
+  world.fail.add("commit"); ui.press(); await settle(); assert.match(ui.c.note, /Commit failed/);
+  world.fail.clear(); world.hold.add("status"); ui.press(); await settle();
+  assert.equal(ui.c.note, null);
   ui.done();
 });
 
