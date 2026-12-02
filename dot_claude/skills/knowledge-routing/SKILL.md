@@ -1,6 +1,6 @@
 ---
 name: knowledge-routing
-description: Route knowledge to the right vault (context × role), quick-capture on demand (/capture), drain the journal _inbox and the session-end eos queue (triage), or drain the de-spec queue (/despec). Use whenever writing notes, worklogs, reflections, captures, or any knowledge to an Obsidian vault, or when the user says capture, triage, inbox, queue, despec, or "where does this go".
+description: Route knowledge to the right vault (context × role), quick-capture on demand (/capture), drain the journal _inbox and the eos queue (triage), or drain the de-spec queue (/despec). Use whenever writing notes, worklogs, reflections, captures, or any knowledge to an Obsidian vault, or when the user says capture, triage, inbox, queue, despec, or "where does this go".
 ---
 
 # Knowledge routing

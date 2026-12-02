@@ -10,6 +10,10 @@ direct write is unlawful there (ADR-0008 ACLs) and nothing else is asked.
 The hook no longer asks for eos-queue entries (work record, knowledge) —
 `eos-queue` stays as a CLI, but nothing feeds it at session end.
 
+If eos-resolve gives no answer (missing, hung, broken) the hook cannot tell
+whether a capture is due. It asks for nothing and leaves one eos-issue
+breadcrumb per session, so the capture going quiet is visible in the pulse.
+
 A trivial session produces nothing. Nudges once per session; hard-killed
 sessions escape (accepted gap — surfaces as staleness in the pulse).
 Significance thresholds are pilot-tunable via EOS_SIG_EDITS / EOS_SIG_TOOLS.
@@ -49,7 +53,7 @@ def audit(event, session_id, detail):
         pass
 
 
-def issue_breadcrumb(hook, session, err, severity="friction"):
+def issue_breadcrumb(hook, session, err, severity="friction", summary=None):
     """A hook crash is the only eos defect a hook can honestly self-report
     (ADR-0007): fail-open would otherwise swallow it silently. Drop one
     sighting into the same backlog inbox the `/eos-issue` command writes,
@@ -69,7 +73,7 @@ def issue_breadcrumb(hook, session, err, severity="friction"):
                         "source": f"hook:{hook}",
                         "component": f"{hook} hook",
                         "severity": severity,
-                        "summary": f"{hook} hook raised and failed open: {err}",
+                        "summary": summary or f"{hook} hook raised and failed open: {err}",
                         "session": session,
                     }
                 )
@@ -130,7 +134,7 @@ def main(data):
     sdir = os.path.join(STATE, "sessions", session)
     nudge_file = os.path.join(sdir, "nudged")
     if os.path.exists(nudge_file):
-        return  # one nudge per session
+        return  # settled: nudged once, or found to need no nudge
 
     tools, edits, commits = significance(data.get("transcript_path", ""))
     if not (edits >= SIG_EDITS or commits >= 1 or tools >= SIG_TOOLS):
@@ -141,6 +145,22 @@ def main(data):
     mounts = eos_json(["mounts"])
     contexts = mounts.get("contexts", {})
 
+    # eos-resolve answers even for an unresolved directory (JSON with a null
+    # context) and for a machine with no journal (a `contexts` map). Nothing
+    # at all means it is missing, hung or broken: the hook cannot tell
+    # whether a capture is due, so it asks for nothing — but says so, once
+    # per session, in the eos-issues backlog. The session is not marked
+    # done, so a later turn end retries.
+    if not ctx or "contexts" not in mounts:
+        issue_breadcrumb(
+            "eos-stop", session, "eos-resolve gave no answer",
+            summary="eos-stop hook: eos-resolve gave no answer "
+            f"(context: {'ok' if ctx else 'nothing'}, "
+            f"mounts: {'ok' if 'contexts' in mounts else 'nothing'}); "
+            "no session capture was requested",
+        )
+        return
+
     context = ctx.get("context")
     journal = journal_ctx = None
     for cname, cdef in contexts.items():
@@ -150,8 +170,12 @@ def main(data):
             break
 
     # The capture is a direct Journal write, lawful only from the journal's
-    # own context (ADR-0008). Any other session has nothing to do here.
+    # own context (ADR-0008). Any other session has nothing to do here, now
+    # or at any later turn end: mark it settled so the transcript is not
+    # re-read and eos-resolve not called again every time it stops.
     if not journal or context != journal_ctx:
+        os.makedirs(sdir, exist_ok=True)
+        open(nudge_file, "w").close()
         return
 
     today = time.strftime("%Y-%m-%d")
