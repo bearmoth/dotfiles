@@ -597,17 +597,18 @@ test("exactly 1,000 files all get a row and nothing is said; one more and the no
   assert.equal(rowsOf(ui.c.tree), 1000); assert.equal(ui.c.limited, false);
   ui = await boot({ "/A": many(1001) });
   assert.equal(rowsOf(ui.c.tree), 1000); assert.equal(ui.c.limited, true);
+  ui = await boot({ "/A": { ...many(1001), "f0500.js": "UU" } }); // a conflict has its own group, not one of the 1,000 rows
+  assert.equal(rowsOf(ui.c.tree), 1000); assert.equal(ui.c.files.length, 1001); assert.equal(ui.c.limited, false);
   ui.done();
 });
 
-test("Stage all with a conflict among 5,000 files names every other file, past the 1,000th too, and stays quick", async () => {
-  const ui = await boot({ "/A": { ...many(5000, " M"), "f0003.js": "UU" } });
-  const t = Date.now();
+// (How quick the lookups are is for the pure tests: optimistic.test.js, stagelog.test.js.)
+test("Stage all with a conflict among 2,000 files names every other file, past the 1,000th too", async () => {
+  const ui = await boot({ "/A": { ...many(2000, " M"), "f0003.js": "UU" } });
   ui.rt.call((cx) => ui.c.stageAll(cx)); await settle();
   const add = world.log.find((l) => l.cmd === "add");
-  assert.equal(add.paths.length, 4999); assert.equal(add.paths.includes("f4999.js"), true); assert.equal(add.paths.includes("f0003.js"), false);
-  assert.equal(ui.c.commitInputs().staged, 4999);
-  assert.ok(Date.now() - t < 3000, `took ${Date.now() - t} ms`);
+  assert.equal(add.paths.length, 1999); assert.equal(add.paths.includes("f1999.js"), true); assert.equal(add.paths.includes("f0003.js"), false);
+  assert.equal(ui.c.commitInputs().staged, 1999);
   ui.done();
 });
 

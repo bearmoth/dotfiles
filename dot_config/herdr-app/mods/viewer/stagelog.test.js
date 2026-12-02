@@ -436,6 +436,7 @@ test("screenOf and scope: a click naming 20,000 files one by one is still quick"
   const files = Array.from({ length: 20000 }, (_, i) => ({ path: `dir${i % 50}/f${i}.js`, xy: " M" })), paths = files.map((x) => x.path);
   const t = Date.now(), shown = screenOf(files, paths), sc = scope(paths, paths);
   assert.equal(Object.keys(shown.files).length, 20000); assert.deepEqual(sc.full, []);
+  assert.deepEqual(Object.keys(screenOf([{ path: "src/a/b.js", xy: " M" }, { path: "srcx/c.js", xy: " M" }], ["src"]).files), ["src/a/b.js"], "a folder reaches files more than one level down, and no name that only starts alike");
   assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms: once per file, not once per file per path`);
 });
 
