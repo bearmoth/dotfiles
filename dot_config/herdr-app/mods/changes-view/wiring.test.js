@@ -394,3 +394,37 @@ test("the folder stops being a repository before the press is read: refused with
   assert.match(ui.c.note, /Not committed: this folder is no longer a git repository/);
   ui.done({ readFailed: true });
 });
+
+// A viewer hunk stage says when it starts (dotfiles#65 follow-up A4).
+test("a viewer hunk being applied: its file's box doesn't move, and a press waits for it to end", async () => {
+  const ui = await boot({ "/A": { "a.js": "MM", "b.js": "M " } });
+  ui.hear([viewer({ paths: ["a.js"], stage: true, op: "h1", tick: false })], []); await settle();
+  assert.equal(ui.c.files.find((f) => f.path === "a.js").stage, "partial");
+  ui.press(); await settle();
+  assert.equal(commits().length, 0, "git apply --cached is still running"); assert.equal(ui.committing(), true);
+  const reads = ui.reads();
+  ui.hear([], [viewer({ paths: ["a.js"], op: "h1", ok: true })]); await settle();
+  assert.equal(ui.reads() > reads, true, "git is read again after the hunk landed");
+  assert.deepEqual(commits().map((l) => l.files), [["a.js", "b.js"]]);
+  ui.done();
+});
+
+test("a viewer hunk that makes an unstaged file part-staged while a press waits: refused, it isn't what Phil saw", async () => {
+  const ui = await boot(two());
+  ui.hear([viewer({ paths: ["a.js"], stage: true, op: "h1", tick: false })], []); await settle();
+  ui.press(); await settle();
+  world.repos["/A"]["a.js"] = "MM";
+  ui.hear([], [viewer({ paths: ["a.js"], op: "h1", ok: true })]); await settle();
+  assert.equal(commits().length, 0);
+  assert.match(ui.c.note, /what's staged changed/);
+  ui.done();
+});
+
+test("a viewer hunk that fails while a press waits: the commit runs on what git has (the viewer shows the failure)", async () => {
+  const ui = await boot({ "/A": { "a.js": "MM", "b.js": "M " } });
+  ui.hear([viewer({ paths: ["a.js"], stage: true, op: "h1", tick: false })], []); await settle();
+  ui.press(); await settle();
+  ui.hear([], [viewer({ paths: ["a.js"], op: "h1", ok: false, error: "Stage failed: patch does not apply" })]); await settle();
+  assert.deepEqual(commits().map((l) => l.files), [["a.js", "b.js"]]);
+  ui.done();
+});

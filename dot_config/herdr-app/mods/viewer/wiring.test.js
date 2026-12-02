@@ -1,0 +1,69 @@
+// The viewer's signals around a hunk write, driven in node with herdr and gpui faked (the fakes
+// are changes-view's: ../changes-view/testing). Only what main.js tells the sidebar is checked:
+// no rendering, no real git, no real diff. Needs Node 22.15+ or 23.5+ (module.registerHooks).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+
+const stub = (f) => new URL(`../changes-view/testing/${f}`, import.meta.url).href;
+const stubs = { herdr: stub("herdr.js"), "gpui-kit": stub("gpui.js"), "gpui-base": stub("gpui.js") };
+registerHooks({ resolve: (spec, context, next) => (stubs[spec] ? { url: stubs[spec], shortCircuit: true } : next(spec, context)) });
+const { default: Viewer } = await import("./main.js");
+const { world, reset, release, shared } = await import("../changes-view/testing/herdr.js");
+const { runtime } = await import("../changes-view/testing/gpui.js");
+const { history } = await import("./signals.js");
+
+const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r)); };
+const it = { kind: "diff", root: "/A", abs: "/A/a.js", rel: "a.js", on: null };
+// A viewer showing a.js's diff, with one hunk in each section, as load() would have left it.
+async function boot() {
+  reset({ "/A": { "a.js": "MM" } }); world.props = { vid: "v1" };
+  const rt = runtime(), v = new Viewer();
+  rt.call((cx) => v.init({}, cx));
+  const patch = { header: ["diff --git a/a.js b/a.js", "--- a/a.js", "+++ b/a.js"], hunks: [["@@ -1 +1 @@", "-old", "+new"]] };
+  v.id = "shown"; v.patches = { staged: patch, unstaged: patch }; v.stage = "partial";
+  const sent = (key) => history(shared(key)).map(({ n, src, ...body }) => body);
+  return { v, rt, sent, hunk: (staged, action) => rt.call((cx) => v.applyHunk(it, { staged, hunk: 0 }, action, cx)),
+    done() { assert.deepEqual(rt.errors.map(String), [], "no error in a spawned task"); } };
+}
+
+test("staging a hunk: the sidebar is told before git apply runs (no tick), and told it's done with the same op", async () => {
+  const ui = await boot();
+  world.hold.add("apply"); ui.hunk(false, "stage"); await settle();
+  const [start] = ui.sent("git.stage");
+  assert.deepEqual({ ...start, op: "op" }, { root: "/A", on: null, paths: ["a.js"], stage: true, tick: false, op: "op" });
+  assert.deepEqual(ui.sent("git.changed"), [], "not done yet");
+  release("apply"); await settle();
+  assert.deepEqual(ui.sent("git.changed"), [{ root: "/A", on: null, paths: ["a.js"], op: start.op, ok: true, error: null }]);
+  assert.match(world.log.find((l) => l.cmd === "apply").script, /git apply --cached -$/);
+  ui.done();
+});
+
+test("unstaging a hunk: the same, as an unstage", async () => {
+  const ui = await boot();
+  ui.hunk(true, "unstage"); await settle();
+  assert.equal(ui.sent("git.stage")[0].stage, false); assert.equal(ui.sent("git.stage")[0].tick, false);
+  assert.equal(ui.sent("git.changed")[0].op, ui.sent("git.stage")[0].op);
+  assert.match(world.log.find((l) => l.cmd === "apply").script, /git apply --cached -R -$/);
+  ui.done();
+});
+
+test("a hunk git refuses: the done signal says it failed, with the reason", async () => {
+  const ui = await boot();
+  world.fail.add("apply"); ui.hunk(false, "stage"); await settle();
+  const [end] = ui.sent("git.changed");
+  assert.equal(end.ok, false); assert.equal(end.op, ui.sent("git.stage")[0].op);
+  assert.match(end.error, /^Stage failed: /);
+  ui.done();
+});
+
+test("discarding a hunk (second click) writes only the working file: no start signal, and a done with no op", async () => {
+  const ui = await boot();
+  ui.hunk(false, "discard"); await settle(); // the first click only asks
+  assert.equal(world.log.some((l) => l.cmd === "apply"), false);
+  ui.hunk(false, "discard"); await settle();
+  assert.deepEqual(ui.sent("git.stage"), []);
+  assert.deepEqual(ui.sent("git.changed"), [{ root: "/A", on: null, paths: ["a.js"], error: null }]);
+  assert.match(world.log.find((l) => l.cmd === "apply").script, /git apply -R -$/);
+  ui.done();
+});

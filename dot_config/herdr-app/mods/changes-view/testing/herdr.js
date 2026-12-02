@@ -1,4 +1,5 @@
-// A fake `herdr` for wiring.test.js: just enough of the runtime to drive main.js in node.
+// A fake `herdr` for wiring.test.js (here and in mods/viewer): just enough of the runtime to drive
+// a mod's main.js in node.
 // The app never loads it: a mod's entry is its main.js, and main.js doesn't import this.
 // What it models, and what it doesn't:
 // - git as one map per folder, path -> porcelain XY. `status` reads that map when it is CALLED and
@@ -18,10 +19,11 @@ export const world = {};
 const store = new Map();
 export function reset(repos, cwd = Object.keys(repos)[0]) {
   store.clear();
-  Object.assign(world, { cwd, repos, hold: new Set(), held: { status: [], write: [], root: [], top: [], merge: [], commit: [] }, space: "space", machine: null, fail: new Set(), locks: {}, merging: {}, log: [], watchers: [] });
+  Object.assign(world, { cwd, repos, hold: new Set(), held: { status: [], write: [], root: [], top: [], merge: [], commit: [], apply: [] }, space: "space", props: null, machine: null, fail: new Set(), locks: {}, merging: {}, log: [], watchers: [] });
 }
 // Let the oldest held call of a kind answer: "status", "write" (add or unstage), "root" (the folder's
-// root lookup), "top" and "merge" (the first and the last read of a refresh), "commit".
+// root lookup), "top" and "merge" (the first and the last read of a refresh), "commit", "apply" (the
+// viewer's hunk write).
 export const release = (kind) => { const go = world.held[kind].shift(); if (!go) throw new Error(`nothing held: ${kind}`); go(); };
 export const commits = () => world.log.filter((l) => l.cmd === "commit" && l.ok);
 // The folder watch on `path` reports a batch of changed paths.
@@ -31,6 +33,7 @@ export const shared = (k) => store.get(k), setShared = (k, v) => { store.set(k, 
 export const spaces = () => [{ active: true, id: world.space, machine: world.machine, folder: world.cwd }];
 export const focused = () => ({ pane: "p1", tab: "t1", cwd: world.cwd });
 export const panes = () => [{ pane: "p1", tab: "t1", cwd: world.cwd }];
+export const props = () => world.props, settings = () => ({ font_size: 11 });
 export const theme = () => ({}), run = () => {}, checking = () => true, nextCommand = () => new Promise(() => {});
 export const readTextFile = async () => null, writeTextFile = async () => {};
 export function watchFolder(path) {
@@ -54,6 +57,12 @@ function write(repo, verb, paths) {
 export async function exec(cmd, args, opts = {}) {
   const { cwd } = opts, on = opts.on ?? null, a = args.filter((x, i) => args[i - 1] !== "-c" && x !== "-c" && x !== "--no-optional-locks");
   const repo = world.repos[cwd];
+  // The viewer's hunk write: sh -c 'printf %s "$1" | git apply <flags> -'.
+  if (cmd === "sh") return holdable("apply", () => {
+    const good = !world.fail.has("apply");
+    world.log.push({ cmd: "apply", cwd, on, script: args[1], ok: good });
+    return good ? ok() : no("error: patch failed: a.js:1\nerror: a.js: patch does not apply", 1);
+  });
   if (cmd !== "git") return ok();
   if (a[0] === "rev-parse" && a.includes("--show-toplevel")) {
     const both = a.includes("--absolute-git-dir");

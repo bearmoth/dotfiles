@@ -354,8 +354,12 @@ then hand-tested by Phil on the combined branch (lazygit, an agent's worktree, a
     git hadn't made: after a failed stage, during a viewer stage, after a folder switch mid-write.)
   - Known limit: a write herdr hasn't heard of can still go in if it lands between that read and
     `git commit`. Locally that is an instant (the folder watch forces another read for anything
-    sooner). It is wider for a remote folder (no watch) and for a viewer hunk stage (it sends no
-    start signal, so Commit can't wait for it);
+    sooner). It is wider for a remote folder (no watch). A viewer hunk stage or unstage used to
+    be in that window too (it sent no start signal, so Commit couldn't wait for it); since
+    2026-12-02 (follow-up A4) it says when it starts, with no tick, and Commit waits for its end
+    like a file stage's. If the hunk changed what's staged (an unstaged file became part-staged),
+    the commit is then refused as "what's staged changed"; a hunk on a file that stays
+    part-staged goes into the commit. A hunk discard sends no start: it doesn't write the index;
   - a failed commit says why in one line (a locked 1Password names the signing failure), keeping
     the message and what's staged.
 - **Checkboxes in one column on the right** of the tree, aligned however deep a file is nested,
