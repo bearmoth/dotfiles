@@ -2,7 +2,8 @@
 import { combine } from "./staging.js";
 
 // How many files get a row. git status can list tens of thousands (an unignored build folder);
-// the list beyond this is still known, counted and written, just not drawn.
+// the list beyond this is still known, counted and written, just not drawn. (The notice under the
+// list in main.js says "1,000" in words: change both together.)
 export const SHOWN = 1000;
 
 // Changed files as nested folders: { dirs: Map(name -> node), files: [{ name, file }], hidden, stage }.

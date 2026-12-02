@@ -375,7 +375,7 @@ export default class Changes extends View {
     const t0 = Date.now(); let code = null, err = null, failed = null;
     const op = `s${++writeCount}`;
     // Stage log: what was clicked, and what the boxes showed then, before this write's own tick.
-    const log = this.trace.begin({ who: "sidebar", action: stage ? "stage" : "unstage", op, paths, stage, args: args.slice(0, 6), row }, { cwd: root, on, files: this.files, dirs: this.dirStates, limited: this.limited });
+    const log = this.trace.begin({ who: "sidebar", action: stage ? "stage" : "unstage", op, paths, stage, args: args.slice(0, 6), row }, { cwd: root, on, files: this.files, dirs: this.dirStates });
     // Tick (or untick) the boxes now: a prediction, shown until a refresh after the write confirms it.
     this.ledger = issue(this.ledger, { id: op, paths, stage, t: t0 }); this.show();
     this.pending++; cx.notify();
@@ -399,7 +399,7 @@ export default class Changes extends View {
     const h = hearAll(this.ledger, starts, ends, this.root, this.on, Date.now());
     if (!h) return;
     // Stage log: follow the boxes of a viewer write from before its tick, and how it ended.
-    this.trace.heard(this.ledger.ops, h.ledger.ops, ends, { files: this.files, dirs: this.dirStates, limited: this.limited });
+    this.trace.heard(this.ledger.ops, h.ledger.ops, ends, { files: this.files, dirs: this.dirStates });
     this.ledger = h.ledger; this.show();
     // A write that failed in the viewer shows here too (Phil may have moved on to another file);
     // the next one that works clears it.

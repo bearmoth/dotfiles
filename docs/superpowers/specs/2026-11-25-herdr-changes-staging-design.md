@@ -385,8 +385,11 @@ then hand-tested by Phil on the combined branch (lazygit, an agent's worktree, a
   couldn't see a file past the 1,000th. Now every changed file is kept; only the rows are capped
   (`tree.js`). The header count, the button, the commit's checks, Stage all's ticks and the
   conflicts group cover them all, and a folder's box counts its files that have no row. No extra
-  git call: `git status` already listed them. Known limit: with tens of thousands of changed
-  files each repaint walks the whole list several times; not measured in the app.
+  git call: `git status` already listed them. Known limits: with tens of thousands of changed
+  files each repaint walks the whole list several times (tens of milliseconds at 50,000 in node's
+  interpreter; not measured in the app); and a bulk write that has to leave a conflict out names
+  every other file one by one, which past roughly 20,000 files is more than one command line
+  holds, so that write fails with git's error (before, it silently wrote only the first 1,000).
 - **The stage log is temporary.** It records the screen against git before and after each write,
   in Phil's real repos, without changing the timing it measures. Removal: dotfiles#99.
 

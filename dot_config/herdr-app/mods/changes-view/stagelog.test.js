@@ -432,6 +432,13 @@ test("tracer: never throws into a stage action, so a bug here can't block a writ
   assert.equal(r.lines()[0].op, "v1");
 });
 
+test("screenOf and scope: a click naming 20,000 files one by one is still quick", () => {
+  const files = Array.from({ length: 20000 }, (_, i) => ({ path: `dir${i % 50}/f${i}.js`, xy: " M" })), paths = files.map((x) => x.path);
+  const t = Date.now(), shown = screenOf(files, paths), sc = scope(paths, paths);
+  assert.equal(Object.keys(shown.files).length, 20000); assert.deepEqual(sc.full, []);
+  assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms: once per file, not once per file per path`);
+});
+
 test("viewer's copies are identical", () => {
   const url = (p) => new URL(p, import.meta.url);
   for (const f of ["stagelog.js", "stagelog.test.js"]) assert.equal(readFileSync(url(`../changes-view/${f}`), "utf8"), readFileSync(url(`../viewer/${f}`), "utf8"), f);

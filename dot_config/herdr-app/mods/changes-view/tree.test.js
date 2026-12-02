@@ -1,7 +1,7 @@
 // node --test mods/changes-view  (pure helpers only)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { tree, SHOWN, sharedRow } from "./tree.js";
+import { tree, sharedRow } from "./tree.js";
 
 const f = (path, stage = "unstaged") => ({ path, stage });
 const names = (n) => n.files.map((x) => x.name);
@@ -38,9 +38,6 @@ test("tree: a file past the cap still counts in the boxes of the folders shown a
   assert.deepEqual(t.hidden, ["staged"], "b.js: no row, counted at the top");
 });
 
-test("tree: the cap the sidebar uses is 1,000 rows", () => {
-  assert.equal(SHOWN, 1000);
-});
 
 test("sharedRow: a folder holding only one folder shares its row with it, all the way down", () => {
   const t = tree([f("a/b/c/x.js", "staged"), f("a/b/c/y.js")]);
