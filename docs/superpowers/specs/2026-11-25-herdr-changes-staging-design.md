@@ -360,8 +360,11 @@ then hand-tested by Phil on the combined branch (lazygit, an agent's worktree, a
     the message and what's staged.
 - **Checkboxes in one column on the right** of the tree, aligned however deep a file is nested,
   instead of after each name. Long names cut with `…` before the box.
-- **The stage log is temporary.** It records the screen against git before and after each write,
-  in Phil's real repos, without changing the timing it measures. Removal: dotfiles#99.
+- **The stage log was temporary, and is gone** (removed by dotfiles#99). It recorded the screen
+  against git before and after each write, in Phil's real repos, to catch the tick, untick, tick
+  and "a different set of files" reports. This addendum first said it did so "without changing
+  the timing it measures". That overstated it: each write waited for the log's own read of git
+  first (capped at 2 s), inside the queue the writes run in, so every queued click paid for it.
 
 ### Found in hand-testing
 - **A diff pane never watched its folder** when opened on screen, so lazygit's changes didn't

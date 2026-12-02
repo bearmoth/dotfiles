@@ -10,8 +10,8 @@
 // - shared values, and folder watches that a test fires by hand (fire).
 // - a remote machine only as a name: spaces()[0].machine (world.machine), logged as `on` with
 //   each git call, so a test can check where a command was sent;
-// - checking() is true, as under `herdr-app check`: init skips its command loop, the focus timer
-//   and the stage log's pruning.
+// - checking() is true, as under `herdr-app check`: init skips its command loop and the focus
+//   timer.
 // It does not model rendering, focus, real timing or git's own edge cases
 // (a commit, for one, ignores the index lock a held write has taken; git would refuse it).
 export const world = {};
@@ -67,9 +67,6 @@ export async function exec(cmd, args, opts = {}) {
   if (a[0] === "diff") return ok("");
   if (a[0] === "status") {
     const snap = Object.entries(repo).map(([p, xy]) => `${xy} ${p}`).join("\0") + "\0"; // the index is read now
-    // The stage log's own reads (stagelog.js gives them a timeout): never held, failed or logged.
-    // This goes when the stage log does (dotfiles#99).
-    if (opts.timeout) return ok(snap);
     if (world.fail.has("status")) return no("fatal: boom", 128);
     world.log.push({ cmd: "status", cwd, on });
     return holdable("status", () => ok(snap));

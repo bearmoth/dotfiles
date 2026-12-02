@@ -27,7 +27,7 @@ const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((r) 
 async function boot(repos, { merging, machine = null } = {}) {
   reset(repos); world.machine = machine; if (merging) world.merging[world.cwd] = true;
   const rt = runtime(), c = new Changes();
-  c.dirStates = new Map(); // render fills this (stage() hands it to the stage log); nothing renders here
+  c.dirStates = new Map(); // render fills this (a folder row's box state); nothing renders here
   rt.call((cx) => c.init({}, cx)); await settle();
   rt.call((cx) => c.refresh(cx)); await settle();
   const ui = {
