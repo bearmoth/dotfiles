@@ -413,7 +413,7 @@ test("Phil left the folder and came back while git commit ran: the committed mes
   assert.equal(commits().length, 1);
   assert.equal(ui.c.input.value(), "next"); assert.equal(ui.c.message, "next");
   await ui.go("/B"); await ui.go("/A");
-  assert.equal(ui.c.input.value(), "next", "and no older draft comes back");
+  assert.equal(ui.c.input.value(), "next");
   ui.done();
 });
 
@@ -464,5 +464,14 @@ test("git refuses the commit after Phil left the folder and came back: the reaso
   await ui.go("/B"); await ui.go("/A");
   release("commit"); await settle();
   assert.match(ui.c.note, /^Commit failed: 1Password/); assert.equal(ui.c.input.value(), "msg");
+  ui.done();
+});
+
+test("the committed message is the box's own text at the press, trimmed, even if the box hasn't told the view of the last key", async () => {
+  const ui = await boot(two()); ui.type("  fix the thin");
+  ui.c.input.set_value("  fix the thing \n"); // no change event yet for the last keys
+  ui.press(); await settle();
+  assert.deepEqual(commits().map((l) => l.message), ["fix the thing"]);
+  assert.equal(ui.c.input.value(), "");
   ui.done();
 });

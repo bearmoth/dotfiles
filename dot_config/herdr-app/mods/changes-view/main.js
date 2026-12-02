@@ -475,6 +475,7 @@ export default class Changes extends View {
   // Known gap: a write nothing here has heard of that lands between that read and the commit.
   // The message is taken now, with the press: the box stays editable while the commit waits.
   commit(cx) {
+    this.message = this.input.value(); // the box itself: its change event for the last key may not have come yet
     if (this.commitState() === "no") return;
     this.queued = { context: this.context, staged: stagedSnapshot(this.files, this.merging), after: this.reads, message: this.message }; this.note = null;
     this.refresh(cx); // a read that starts now; one already running runs again when it lands

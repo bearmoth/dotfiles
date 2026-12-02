@@ -363,7 +363,8 @@ then hand-tested by Phil on the combined branch (lazygit, an agent's worktree, a
     merge that ends or starts during the wait now counts as "what's staged changed", so a merge's
     message can't go out on an ordinary commit (the note still says "what's staged changed";
     a press made before the sidebar has shown a merge that started elsewhere is refused once).
-    A commit git refuses says why in its folder even if Phil left and came back meanwhile.
+    A commit git refuses says why in its folder even if Phil left and came back meanwhile
+    (not yet if he is still away when it ends: that note is lost, as before).
     Known limits: a second Cmd+Enter is ignored, without a note, from the first press until its
     commit has ended, so a message fixed and pressed again during the wait isn't the one
     committed; a new message whose first lines are the whole committed message loses those

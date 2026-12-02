@@ -55,9 +55,10 @@ export function commitRequest({ message, staged, merging, conflicts, root, busy,
 // What stays in the message box once a commit has gone through. `pressed` is the box's text at the
 // press (what was committed); `box` is its text now. Spaces round the committed text don't count.
 // Unchanged, it is cleared. Text typed on from a new line after it stays, without the part that
-// was committed and the blank lines between. Anything else (replaced, edited in the middle, part deleted, carried on along the
-// same line) is Phil's next message, or can't be told apart from one: the box is left exactly as
-// it is. (Known limit: a new message whose first lines are the whole committed one loses them.)
+// was committed and the blank lines between. Anything else (replaced, edited in the middle, part
+// deleted, carried on along the same line) is Phil's next message, or can't be told apart from
+// one: the box is left exactly as it is. (Known limit: a new message whose first lines are the
+// whole committed one loses them.)
 export function leftInBox(pressed, box) {
   const done = pressed.trim(), now = box.trimStart(), rest = now.slice(done.length);
   if (now.trim() === done) return "";
