@@ -60,9 +60,8 @@ other changed script:
 chezmoi apply ~/.agents/skills ~/.claude/skills
 ```
 
-## Still vendored in `dot_claude/skills/`
+## Skills deleted upstream
 
-Five skills that `mattpocock/skills` has since removed upstream:
-`design-an-interface`, `edit-article`, `request-refactor-plan`,
-`ubiquitous-language` and `writing-great-skills`. They stay until each one is
-either dropped or adopted as Phil's own (moved to `dot_agents/skills/`).
+`npx skills update -g` reports skills that upstream deleted, and in non-interactive
+mode it leaves them installed. Remove them yourself with
+`npx skills remove -g <name> -y`.
