@@ -1,6 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, ScrollHandle } from "gpui-base";
 import { openInViewer } from "./open.js";
+import { tree, SHOWN, sharedRow } from "./tree.js";
 import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stagedSnapshot, notCommitted, withWhy, stopOf, failNote, leftInBox } from "./commitbox.js";
 import { ledger, issue, settle, bump, land, shown, hearAll, writing } from "./optimistic.js";
 import { makeTracer } from "./stagelog.js";
@@ -60,23 +61,6 @@ function key() {
 // the folder watch would see it, and every refresh would start the next one.
 const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 
-// Changed files as nested folders: { dirs: Map(name -> node), files: [{ name, file }] }.
-function tree(files) {
-  const top = { dirs: new Map(), files: [] };
-  for (const f of files) {
-    const parts = f.path.split("/");
-    let n = top;
-    for (const p of parts.slice(0, -1)) {
-      if (!n.dirs.has(p)) n.dirs.set(p, { dirs: new Map(), files: [] });
-      n = n.dirs.get(p);
-    }
-    n.files.push({ name: parts[parts.length - 1], file: f });
-  }
-  // Each folder's checkbox: the combined state of every file under it.
-  const fill = (n) => { const all = [...n.files.map(x => x.file.stage), ...[...n.dirs.values()].map(fill)]; return (n.stage = combine(all)); };
-  fill(top);
-  return top;
-}
 const byName = (a, b) => a[0].localeCompare(b[0]);
 let writeCount = 0;
 export default class Changes extends View {
@@ -187,8 +171,10 @@ export default class Changes extends View {
           }
         }
         const files = [];
+        // Every changed file is kept, so the counts, the commit's checks and the writes see them all;
+        // only the rows drawn are capped (tree.js).
         const entries = status.stdout.split("\0").filter(Boolean);
-        for (const entry of entries.slice(0, 1000)) {
+        for (const entry of entries) {
           const xy = entry.slice(0, 2), path = entry.slice(3), fresh = xy === "??";
           const conflict = xy.includes("U") || xy === "AA" || xy === "DD";
           const s = conflict ? "U" : fresh ? "?" : xy.includes("D") ? "D" : xy.includes("A") ? "A" : "M";
@@ -223,7 +209,7 @@ export default class Changes extends View {
         // terminal) to exactly the last commit's content: say so rather than let it vanish.
         const gone = this.files.filter(f => f.stage === "conflict" && !files.some(n => n.path === f.path)).map(f => f.path);
         if (gone.length) this.info = `${gone.join(", ")}: resolved · same as the last commit, so nothing to stage`;
-        this.root = root; this.on = on; this.hasHead = head.code === 0; this.merging = merging; this.gitFiles = files; this.show(); this.limited = entries.length > 1000; this.error = null; this.confirmed = read;
+        this.root = root; this.on = on; this.hasHead = head.code === 0; this.merging = merging; this.gitFiles = files; this.show(); this.error = null; this.confirmed = read;
         this.watch(root, gitDir, cx);
         if (this.open && !this.files.some((f) => f.path === this.open)) this.open = null;
       } catch (e) { if (this.current(context)) this.error = String(e); }
@@ -233,7 +219,8 @@ export default class Changes extends View {
 
   // What the boxes show: git's last answer plus our writes it hasn't confirmed (optimistic.js).
   show() {
-    this.files = shown(this.gitFiles, this.ledger); this.tree = tree(this.files.filter(f => f.stage !== "conflict"));
+    this.files = shown(this.gitFiles, this.ledger); this.tree = tree(this.files.filter(f => f.stage !== "conflict"), SHOWN);
+    this.limited = this.tree.more > 0; // some files have no row: said under the list
     this.trace.saw(this.files, { pending: this.ledger.ops.map((o) => o.id) }); // stage log: the boxes as drawn
   }
 
@@ -326,8 +313,7 @@ export default class Changes extends View {
   // the name truncates before it. pr(10) keeps the boxes clear of the scrollbar overlay.
   rows(node, prefix, depth, parent, out, t, focusedNow) {
     for (const [name, d] of [...node.dirs].sort(byName)) {
-      let label = name, path = prefix ? `${prefix}/${name}` : name, n = d;
-      while (!n.files.length && n.dirs.size === 1) { const [[c, cd]] = n.dirs; label += `/${c}`; path += `/${c}`; n = cd; }
+      const { label, node: n } = sharedRow(name, d), path = prefix ? `${prefix}/${label}` : label;
       const open = !this.collapsed.has(path), cur = focusedNow && this.cursor === path;
       this.order.push({ path, dir: true, parent }); this.dirStates.set(path, n.stage);
       out.push(h_flex().id(`change-dir-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(10).gap(7).items_center().rounded(7).cursor_pointer()
@@ -389,7 +375,7 @@ export default class Changes extends View {
     const t0 = Date.now(); let code = null, err = null, failed = null;
     const op = `s${++writeCount}`;
     // Stage log: what was clicked, and what the boxes showed then, before this write's own tick.
-    const log = this.trace.begin({ who: "sidebar", action: stage ? "stage" : "unstage", op, paths, stage, args: args.slice(0, 6), row }, { cwd: root, on, files: this.files, dirs: this.dirStates, limited: this.limited });
+    const log = this.trace.begin({ who: "sidebar", action: stage ? "stage" : "unstage", op, paths, stage, args: args.slice(0, 6), row }, { cwd: root, on, files: this.files, dirs: this.dirStates });
     // Tick (or untick) the boxes now: a prediction, shown until a refresh after the write confirms it.
     this.ledger = issue(this.ledger, { id: op, paths, stage, t: t0 }); this.show();
     this.pending++; cx.notify();
@@ -413,7 +399,7 @@ export default class Changes extends View {
     const h = hearAll(this.ledger, starts, ends, this.root, this.on, Date.now());
     if (!h) return;
     // Stage log: follow the boxes of a viewer write from before its tick, and how it ended.
-    this.trace.heard(this.ledger.ops, h.ledger.ops, ends, { files: this.files, dirs: this.dirStates, limited: this.limited });
+    this.trace.heard(this.ledger.ops, h.ledger.ops, ends, { files: this.files, dirs: this.dirStates });
     this.ledger = h.ledger; this.show();
     // A write that failed in the viewer shows here too (Phil may have moved on to another file);
     // the next one that works clears it.

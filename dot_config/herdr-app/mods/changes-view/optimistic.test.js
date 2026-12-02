@@ -261,3 +261,20 @@ test("writing: true while any write (the sidebar's or the viewer's) hasn't finis
   l = settle(l, "v1", false); // a failed one is dropped
   assert.equal(writing(l), false);
 });
+
+test("ticked: a path covers itself and what's under it as a folder, never a name that only starts alike", () => {
+  const files = [f("a", " M"), f("ab/x.js", " M"), f("a.js", " M"), f("src/a/b/c.js", " M"), f("src/ab.js", " M")];
+  const staged = (paths) => ticked(files, paths, true).filter((x) => x.stage === "staged").map((x) => x.path);
+  assert.deepEqual(staged(["a"]), ["a"]);
+  assert.deepEqual(staged(["src/a"]), ["src/a/b/c.js"]);
+  assert.deepEqual(staged(["src"]), ["src/a/b/c.js", "src/ab.js"]);
+  assert.deepEqual(staged(["."]).length, 5);
+  assert.deepEqual(staged([]), []);
+});
+
+test("ticked: a write naming 20,000 files one by one (a conflict among them) is still quick", () => {
+  const files = Array.from({ length: 20000 }, (_, i) => f(`dir${i % 50}/f${i}.js`, " M")), paths = files.map((x) => x.path);
+  const t = Date.now(), out = ticked(files, paths, true);
+  assert.equal(out.every((x) => x.stage === "staged"), true);
+  assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms: once per file, not once per file per path`);
+});
