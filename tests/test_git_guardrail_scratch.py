@@ -98,8 +98,10 @@ def test_contextless_repo_under_a_temp_dir_is_exempt(guardrail, monkeypatch, tmp
 
 def test_contextless_repo_elsewhere_is_still_a_routing_gap(
         guardrail, monkeypatch, tmp_path):
+    # The last root is a string prefix of the repo path ("…/mirr" against
+    # "…/mirror") without being its parent: a sibling, not an ancestor.
     for scratch in ([], ["/somewhere/else"],
-                    [os.path.realpath(str(tmp_path / "mirror")) + "-sibling"]):
+                    [os.path.realpath(str(tmp_path / "mirr"))]):
         why = reason(guardrail, monkeypatch, tmp_path,
                      "git -C MIRROR commit -m x", context=None, scratch=scratch)
         assert why and "resolves to no context" in why
@@ -125,8 +127,71 @@ def test_unresolvable_target_fails_closed_before_the_scratch_exemption(
     assert why and "statically" in why
 
 
-def test_scratch_roots_cover_tmp_and_tmpdir(guardrail, monkeypatch, tmp_path):
+def test_scratch_roots_are_exactly_tmp_var_tmp_and_tmpdir(
+        guardrail, monkeypatch, tmp_path):
+    fixed = {os.path.realpath("/tmp"), os.path.realpath("/var/tmp")}
     monkeypatch.setenv("TMPDIR", str(tmp_path / "custom"))
-    roots = guardrail.scratch_roots()
-    assert os.path.realpath("/tmp") in roots
-    assert os.path.realpath(str(tmp_path / "custom")) in roots
+    assert guardrail.scratch_roots() == fixed | {
+        os.path.realpath(str(tmp_path / "custom"))}
+    monkeypatch.delenv("TMPDIR")
+    assert guardrail.scratch_roots() == fixed
+
+
+def test_scratch_roots_do_not_ask_tempfile(guardrail, monkeypatch):
+    """tempfile.gettempdir() can raise (no usable temp dir), and a raise in
+    the hook means the command is allowed."""
+    def boom():
+        raise FileNotFoundError("no usable temporary directory")
+    monkeypatch.setattr("tempfile.gettempdir", boom)
+    assert os.path.realpath("/tmp") in guardrail.scratch_roots()
+
+
+# --- eos-resolve failing is not the same as "no context" ---------------------
+
+
+def test_resolver_failure_never_gets_the_scratch_exemption(
+        guardrail, monkeypatch, tmp_path):
+    """An owned clone on main under a temp dir, with eos-resolve failing: the
+    hook cannot tell it from a scratch repo, so it must not treat it as one."""
+    root = os.path.realpath(str(tmp_path))
+
+    def failing(path):
+        raise guardrail.ResolverError("exit 3")
+
+    for command in ("git -C MIRROR commit -m x", "git -C WT commit -m x"):
+        why = reason(guardrail, monkeypatch, tmp_path, command,
+                     context=failing, scratch=[root])
+        assert why and "eos-resolve" in why, command
+        assert "resolves to no context" not in why
+    # ... and outside a temp dir it is still blocked, as before.
+    why = reason(guardrail, monkeypatch, tmp_path, "git -C MIRROR commit -m x",
+                 context=failing, scratch=[])
+    assert why and "eos-resolve" in why
+
+
+def fake_resolver(tmp_path, monkeypatch, guardrail, body):
+    script = tmp_path / "fake-eos-resolve"
+    script.write_text("#!/bin/sh\n" + body + "\n")
+    script.chmod(0o755)
+    monkeypatch.setattr(guardrail, "EOS", str(script))
+
+
+def test_get_context_tells_unresolved_from_failed(guardrail, monkeypatch, tmp_path):
+    # Resolved: exit 0 with the context.
+    fake_resolver(tmp_path, monkeypatch, guardrail,
+                  "echo '{\"context\": \"personal\"}'; exit 0")
+    assert guardrail.get_context("/x") == "personal"
+    # Genuinely unresolved: exit 1 with valid JSON and a null context.
+    fake_resolver(tmp_path, monkeypatch, guardrail,
+                  "echo '{\"context\": null}'; exit 1")
+    assert guardrail.get_context("/x") is None
+    # Failed: any other exit, or nothing parseable on stdout.
+    for body in ("exit 3", "echo 'registry unreadable' >&2; exit 3",
+                 "exit 1", "echo not-json; exit 0", "echo '[]'; exit 0",
+                 "echo '{\"context\": null}'; exit 2"):
+        fake_resolver(tmp_path, monkeypatch, guardrail, body)
+        with pytest.raises(guardrail.ResolverError):
+            guardrail.get_context("/x")
+    monkeypatch.setattr(guardrail, "EOS", str(tmp_path / "missing"))
+    with pytest.raises(guardrail.ResolverError):
+        guardrail.get_context("/x")
