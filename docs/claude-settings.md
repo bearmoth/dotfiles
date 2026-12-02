@@ -3,11 +3,20 @@
 `~/.claude/settings.json` is **strict JSON** — no comments, no trailing
 commas; one violation and Claude Code silently rejects the entire file
 (every setting, every hook goes dark). This sidecar is where the
-annotations live instead. Validate after every edit:
+annotations live instead.
+
+The source is not a JSON file any more: `dot_claude/modify_settings.json` is a
+chezmoi `modify_` script (bash + jq) that holds the managed block in a heredoc
+and merges it with the live file. So validate by running it, not by parsing it.
+From the repo root, after every edit:
 
 ```sh
-python3 -m json.tool dot_claude/settings.json
+echo '{}' | bash dot_claude/modify_settings.json | python3 -m json.tool
 ```
+
+A syntax error in the managed block makes jq fail and the command exit
+non-zero; a clean run prints the settings chezmoi would write on a machine
+with no live file.
 
 ## Provenance
 
