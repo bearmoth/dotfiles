@@ -1,6 +1,6 @@
 ---
 name: registry-maintenance
-description: Edit the engineering-OS registry (add/change contexts, vaults, ownership patterns, machine mounts, spans) or run a routines-audit (writes per routine, triage debt, offer acceptance, gate trips). Use when a directory resolves to UNRESOLVED, when onboarding a machine or workplace context, when a vault is added/drained, or when the user asks for a routines audit.
+description: Edit the engineering-OS registry (add/change contexts, vaults, ownership patterns, machine mounts, spans) or run a routines-audit (writes per routine, triage debt, offer acceptance, read denials and guardrail blocks). Use when a directory resolves to UNRESOLVED, when onboarding a machine or workplace context, when a vault is added/drained, or when the user asks for a routines audit.
 ---
 
 # Registry maintenance

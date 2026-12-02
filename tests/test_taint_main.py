@@ -20,8 +20,8 @@ def _run_main(taint_gate, monkeypatch, world, payload, tmp_path, session_ctx):
     return json.loads(out) if out else None
 
 
-def _call(tool, **tool_input):
-    return {"session_id": "s", "cwd": "/repo", "tool_name": tool,
+def _call(tool, cwd="/repo", **tool_input):
+    return {"session_id": "s", "cwd": cwd, "tool_name": tool,
             "tool_input": tool_input}
 
 
@@ -41,6 +41,8 @@ def _state_files(tmp_path):
 DENIED = [
     ("easygo", _call("Read", file_path="/vaults/journal/diary/today.md")),
     ("easygo", _call("Grep", pattern="x", path="/vaults/journal")),
+    # Grep with no path searches the cwd
+    ("easygo", _call("Grep", cwd="/vaults/journal/diary", pattern="x")),
     ("easygo", _call("Glob", pattern="*.md", path="/vaults/journal/diary")),
     ("easygo", _call("Bash", command="cat /vaults/journal/diary/today.md")),
     ("easygo", _call("Bash", command="cp /vaults/journal/diary/today.md /tmp/x.md")),
@@ -61,6 +63,45 @@ def test_cross_context_private_read_is_denied(
     assert ev["event"] == "read_deny"
     assert ev["detail"]["tool"] == payload["tool_name"]
     assert ev["detail"]["session_context"] == session_ctx
+
+
+def _home_world(tmp_path, monkeypatch):
+    """A world whose Journal really exists, under a fake home directory."""
+    home = tmp_path / "home"
+    (home / "Journal" / "diary").mkdir(parents=True)
+    (home / "Journal" / "diary" / "today.md").write_text("x")
+    monkeypatch.setenv("HOME", str(home))
+    journal = {"context": "personal", "role": "journal", "name": "Journal",
+               "exposure": "personal", "private": True,
+               "path": str(home / "Journal")}
+    return home, [journal]
+
+
+def test_read_through_a_symlink_into_the_journal_is_denied(
+        taint_gate, monkeypatch, tmp_path):
+    home, world = _home_world(tmp_path, monkeypatch)
+    link = tmp_path / "elsewhere"
+    link.symlink_to(home / "Journal" / "diary")
+    state = tmp_path / "state"
+    for payload in (_call("Read", file_path=str(link / "today.md")),
+                    _call("Glob", pattern="*.md", path=str(link)),
+                    _call("Grep", cwd=str(link), pattern="x")):
+        res = _run_main(taint_gate, monkeypatch, world, payload, state, "easygo")
+        assert res["hookSpecificOutput"]["permissionDecision"] == "deny", payload
+
+
+def test_tilde_path_into_the_journal_is_denied(taint_gate, monkeypatch, tmp_path):
+    home, world = _home_world(tmp_path, monkeypatch)
+    state = tmp_path / "state"
+    for payload in (_call("Read", file_path="~/Journal/diary/today.md"),
+                    _call("Grep", pattern="x", path="~/Journal"),
+                    _call("Bash", command="cat ~/Journal/diary/today.md")):
+        res = _run_main(taint_gate, monkeypatch, world, payload, state, "easygo")
+        assert res["hookSpecificOutput"]["permissionDecision"] == "deny", payload
+    # ... and the same forms are fine from the journal's own context.
+    assert _run_main(taint_gate, monkeypatch, world,
+                     _call("Bash", command="cat ~/Journal/diary/today.md"),
+                     state, "personal") is None
 
 
 def test_deny_names_the_vault(taint_gate, monkeypatch, world, tmp_path):

@@ -56,3 +56,18 @@ def test_bash_reads_private_conservative(taint_gate):
     assert taint_gate.bash_reads_private(f"cat {R}/x.md", [R]) is True
     assert taint_gate.bash_reads_private(f"echo hi >> {R}/log.md", [R]) is False
     assert taint_gate.bash_reads_private("ls /tmp", [R]) is False
+
+
+def test_the_gate_decides_bash_reads_with_bash_reads_private(taint_gate, monkeypatch):
+    """evaluate() is what the hook runs; it must ask bash_reads_private, so
+    the test above is a test of production behaviour."""
+    asked = []
+
+    def spy(command, roots):
+        asked.append((command, list(roots)))
+        return True
+
+    monkeypatch.setattr(taint_gate, "bash_reads_private", spy)
+    hit = taint_gate.evaluate("Bash", {}, "true", [JOURNAL, TECH], "easygo", "/repo")
+    assert hit is JOURNAL
+    assert asked == [("true", ["/vaults/journal"])]  # private vaults only

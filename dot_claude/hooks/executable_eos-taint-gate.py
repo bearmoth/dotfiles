@@ -234,10 +234,8 @@ def evaluate(tool, ti, command, vaults, session_context, cwd):
             root = v.get("path")
             if not (root and is_private(v)):
                 continue
-            root = os.path.realpath(root)
-            mentioned = any(f in command for f in _path_forms(root))
             # a read (or ambiguous) mention of a private vault
-            if (mentioned and not mention_is_write_dest_only(command, root)
+            if (bash_reads_private(command, [os.path.realpath(root)])
                     and read_decision(v, session_context) == "deny"):
                 return v
     return None
