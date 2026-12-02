@@ -20,11 +20,12 @@ const { default: Changes } = await import("./main.js");
 const { world, reset, release, commits, fire, shared } = await import("./testing/herdr.js");
 const { runtime } = await import("./testing/gpui.js");
 
-// Long enough for every chain of awaits in main.js to run out (a refresh is about ten deep).
+// Long enough for every chain of awaits in main.js to run out (a refresh is about ten deep). Too
+// short would show as a test finding a read or a commit "not yet" done that then passes when re-run.
 const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r)); };
 // A sidebar showing folder /A (or the first repo), loaded, with "msg" typed in the box.
-async function boot(repos, { merging } = {}) {
-  reset(repos); if (merging) world.merging[world.cwd] = true;
+async function boot(repos, { merging, machine = null } = {}) {
+  reset(repos); world.machine = machine; if (merging) world.merging[world.cwd] = true;
   const rt = runtime(), c = new Changes();
   c.dirStates = new Map(); // render fills this (stage() hands it to the stage log); nothing renders here
   rt.call((cx) => c.init({}, cx)); await settle();
@@ -57,7 +58,7 @@ test("a press commits what's staged, with the message, after a read begun at the
   ui.press(); assert.equal(commits().length, 0, "never on the press itself"); assert.equal(ui.committing(), true);
   await settle();
   assert.deepEqual(world.log.map((l) => l.cmd), ["status", "commit", "status"]);
-  assert.deepEqual(commits(), [{ cmd: "commit", cwd: "/A", args: ["commit", "-m", "msg"], message: "msg", files: ["b.js"], merge: false, ok: true }]);
+  assert.deepEqual(commits(), [{ cmd: "commit", cwd: "/A", on: null, args: ["commit", "-m", "msg"], message: "msg", files: ["b.js"], merge: false, ok: true }]);
   assert.equal(JSON.parse(shared("git.changed")).at(-1).root, "/A", "and the viewer is told the index changed");
   assert.equal(ui.c.message, ""); assert.equal(ui.c.input.value(), ""); assert.equal(ui.c.note, null);
   ui.done();
@@ -187,6 +188,8 @@ test("switching folders while it waits drops the commit, and says so on return",
   await ui.go("/A");
   assert.equal(commits().length, 0);
   assert.match(ui.c.note, /Not committed: you switched folders/);
+  ui.press(); await settle(); // said once: the next commit goes through and the note is gone
+  assert.equal(commits().length, 1); assert.equal(ui.c.note, null);
   ui.done();
 });
 
@@ -250,9 +253,9 @@ test("the same repo in another space: a stage still running from the first space
 });
 
 test("a press when no read can start (the folder's root is still being looked up) is refused out loud", async () => {
-  const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, "/C": { "c.js": "M " } });
-  // (This leaves /C's lookup held for good; no later test uses /C.)
-  world.hold.add("root"); world.cwd = "/C"; // moved, and the panel hasn't caught up
+  const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, "/never-resolves": { "c.js": "M " } });
+  // (This leaves the folder's lookup held for good, in main.js's module state: no other test may use it.)
+  world.hold.add("root"); world.cwd = "/never-resolves"; // moved, and the panel hasn't caught up
   ui.press(); await settle();
   assert.equal(commits().length, 0);
   assert.match(ui.c.note, /^Not committed: /); assert.equal(ui.committing(), false);
@@ -265,6 +268,30 @@ test("in the message box, Cmd+Enter commits and Enter alone doesn't", async () =
   assert.equal(commits().length, 0);
   ui.rt.call((cx) => ui.c.input.emit("submit", { secondary: true }, cx)); await settle();
   assert.equal(commits().length, 1);
+  ui.done();
+});
+
+test("a folder on another machine: the reads, the stage and the commit all go to that machine", async () => {
+  const ui = await boot(two(), { machine: "box" });
+  ui.stage(["a.js"]); await settle(); ui.press(); await settle();
+  assert.deepEqual(world.log.map((l) => [l.cmd, l.on]), [["add start", "box"], ["add", "box"], ["status", "box"], ["status", "box"], ["commit", "box"], ["status", "box"]]);
+  ui.done();
+});
+
+test("a conflicted file in the list: the press does nothing, whatever else is staged", async () => {
+  const ui = await boot({ "/A": { "a.js": "UU", "b.js": "M " } });
+  ui.press(); await settle();
+  assert.equal(commits().length, 0); assert.equal(ui.committing(), false);
+  ui.done();
+});
+
+test("the focus moves to another folder before the panel has caught up, while the press's read is in flight: no commit", async () => {
+  const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, "/B": { "z.js": "M " } });
+  await ui.go("/B"); await ui.go("/A"); ui.type("msg"); // both folders' roots are known
+  world.hold.add("status"); ui.press(); await settle();
+  world.cwd = "/B"; // no refresh yet: the panel still shows A
+  world.hold.clear(); release("status"); await settle();
+  assert.equal(commits().length, 0);
   ui.done();
 });
 

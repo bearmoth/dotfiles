@@ -8,13 +8,17 @@
 // - folders: every key of world.repos is its own repo root (so a folder and its root are never
 //   told apart); anything else is "not a repository";
 // - shared values, and folder watches that a test fires by hand (fire).
-// It does not model rendering, focus, real timing, remote machines or git's own edge cases
+// - a remote machine only as a name: spaces()[0].machine (world.machine), logged as `on` with
+//   each git call, so a test can check where a command was sent;
+// - checking() is true, as under `herdr-app check`: init skips its command loop, the focus timer
+//   and the stage log's pruning.
+// It does not model rendering, focus, real timing or git's own edge cases
 // (a commit, for one, ignores the index lock a held write has taken; git would refuse it).
 export const world = {};
 const store = new Map();
 export function reset(repos, cwd = Object.keys(repos)[0]) {
   store.clear();
-  Object.assign(world, { cwd, repos, hold: new Set(), held: { status: [], write: [], root: [], top: [], merge: [], commit: [] }, space: "space", fail: new Set(), locks: {}, merging: {}, log: [], watchers: [] });
+  Object.assign(world, { cwd, repos, hold: new Set(), held: { status: [], write: [], root: [], top: [], merge: [], commit: [] }, space: "space", machine: null, fail: new Set(), locks: {}, merging: {}, log: [], watchers: [] });
 }
 // Let the oldest held call of a kind answer: "status", "write" (add or unstage), "root" (the folder's
 // root lookup), "top" and "merge" (the first and the last read of a refresh), "commit".
@@ -24,7 +28,7 @@ export const commits = () => world.log.filter((l) => l.cmd === "commit" && l.ok)
 export const fire = (path, batch) => { const w = world.watchers.findLast((x) => x.path === path); if (!w) throw new Error(`not watched: ${path}`); w.fire(batch); };
 
 export const shared = (k) => store.get(k), setShared = (k, v) => { store.set(k, v); };
-export const spaces = () => [{ active: true, id: world.space, machine: null, folder: world.cwd }];
+export const spaces = () => [{ active: true, id: world.space, machine: world.machine, folder: world.cwd }];
 export const focused = () => ({ pane: "p1", tab: "t1", cwd: world.cwd });
 export const panes = () => [{ pane: "p1", tab: "t1", cwd: world.cwd }];
 export const theme = () => ({}), run = () => {}, checking = () => true, nextCommand = () => new Promise(() => {});
@@ -48,7 +52,7 @@ function write(repo, verb, paths) {
 }
 
 export async function exec(cmd, args, opts = {}) {
-  const { cwd } = opts, a = args.filter((x, i) => args[i - 1] !== "-c" && x !== "-c" && x !== "--no-optional-locks");
+  const { cwd } = opts, on = opts.on ?? null, a = args.filter((x, i) => args[i - 1] !== "-c" && x !== "-c" && x !== "--no-optional-locks");
   const repo = world.repos[cwd];
   if (cmd !== "git") return ok();
   if (a[0] === "rev-parse" && a.includes("--show-toplevel")) {
@@ -67,27 +71,27 @@ export async function exec(cmd, args, opts = {}) {
     // This goes when the stage log does (dotfiles#99).
     if (opts.timeout) return ok(snap);
     if (world.fail.has("status")) return no("fatal: boom", 128);
-    world.log.push({ cmd: "status", cwd });
+    world.log.push({ cmd: "status", cwd, on });
     return holdable("status", () => ok(snap));
   }
   if (a[0] === "add" || a[0] === "restore" || a[0] === "rm") {
     const verb = a[0] === "add" ? "add" : "unstage", paths = a.slice(a.indexOf("--") + 1).map((p) => p.replace(":(literal)", ""));
-    if (world.locks[cwd]) { world.log.push({ cmd: verb, cwd, paths, ok: false }); return lockErr(cwd); }
+    if (world.locks[cwd]) { world.log.push({ cmd: verb, cwd, on, paths, ok: false }); return lockErr(cwd); }
     world.locks[cwd] = true;
-    world.log.push({ cmd: `${verb} start`, cwd, paths });
+    world.log.push({ cmd: `${verb} start`, cwd, on, paths });
     return holdable("write", () => {
       world.locks[cwd] = false;
-      if (world.fail.has("write")) { world.log.push({ cmd: verb, cwd, paths, ok: false }); return lockErr(cwd); }
-      write(repo, verb, paths); world.log.push({ cmd: verb, cwd, paths, ok: true });
+      if (world.fail.has("write")) { world.log.push({ cmd: verb, cwd, on, paths, ok: false }); return lockErr(cwd); }
+      write(repo, verb, paths); world.log.push({ cmd: verb, cwd, on, paths, ok: true });
       return ok();
     });
   }
   if (a[0] === "commit") {
     const message = a[a.indexOf("-m") + 1];
     return holdable("commit", () => {
-      if (world.fail.has("commit")) { world.log.push({ cmd: "commit", cwd, message, ok: false }); return no("error: 1Password: agent returned an error\nfatal: failed to write commit object", 128); }
+      if (world.fail.has("commit")) { world.log.push({ cmd: "commit", cwd, on, message, ok: false }); return no("error: 1Password: agent returned an error\nfatal: failed to write commit object", 128); }
       const files = stagedOf(repo);
-      world.log.push({ cmd: "commit", cwd, args: a, message, files, merge: Boolean(world.merging[cwd]), ok: true });
+      world.log.push({ cmd: "commit", cwd, on, args: a, message, files, merge: Boolean(world.merging[cwd]), ok: true });
       for (const p of files) if (repo[p][1] === " ") delete repo[p]; else repo[p] = ` ${repo[p][1]}`; // a part-staged file keeps its unstaged part
       world.merging[cwd] = false;
       return ok();
