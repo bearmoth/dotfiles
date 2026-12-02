@@ -116,6 +116,13 @@ export function hunkPatch(patch, n) {
   return hunk && patch.header.length ? [...patch.header, ...hunk].join("\n") + "\n" : null;
 }
 
+// How one hunk is applied: git apply's flags, whether that writes git's index (staging and
+// unstaging do; discarding changes only the working file), and which way.
+export function hunkApply(action) {
+  const flags = { stage: ["--cached"], unstage: ["--cached", "-R"], discard: ["-R"] }[action];
+  return { flags, index: action !== "discard", stage: action === "stage" };
+}
+
 // Side by side: only an ordinary diff splits. The conflict view (current / original / incoming)
 // has three versions, not two, so it stays inline.
 export function canSplit(rows) {

@@ -7,7 +7,14 @@ import { sameRepo } from "./signals.js";
 // is given: files, folders, or ".". Predicts git add -A and restore --staged (rm --cached with no
 // HEAD, where everything staged is "A"). A file git would drop from the list leaves it.
 export function ticked(files, paths, stage) {
-  const hit = (p) => paths.some((q) => q === "." || p === q || p.startsWith(q + "/"));
+  // One lookup per file and per folder above it, not a pass over every path: a write that leaves
+  // out a conflict names each other file, and the list can run to tens of thousands.
+  const named = new Set(paths), all = named.has(".");
+  const hit = (p) => {
+    if (all || named.has(p)) return true;
+    for (let i = p.lastIndexOf("/"); i > 0; i = p.lastIndexOf("/", i - 1)) if (named.has(p.slice(0, i))) return true;
+    return false;
+  };
   const out = [];
   for (const f of files) {
     if (isConflict(f.xy) || !hit(f.path)) { out.push(f); continue; }
@@ -27,12 +34,14 @@ export function ticked(files, paths, stage) {
 // after its write finished has landed. Every write bumps the counter when it finishes; a refresh
 // records the counter when it starts and its answer is thrown away (and the refresh run again) if
 // it moved, because that answer may have read the index from either side of the write.
-// Ops: { id, paths, stage, from ("viewer" or the sidebar), t, done (counter or null) }.
+// Ops: { id, paths, stage, from ("viewer" or the sidebar), t, done (counter or null), tick (false
+// for a viewer hunk: its file's box is left alone) }.
 export const STALE_MS = 10000;
 export const ledger = () => ({ gen: 0, ops: [] });
 
-// A write is about to run: its boxes tick now. The counter stays: an unfinished write's tick lies
-// over whatever a refresh brings, so only its finish can make a refresh's answer stale.
+// A write is about to run: its boxes tick now (none, for a viewer hunk: tick false). The counter
+// stays: an unfinished write's tick lies over whatever a refresh brings, so only its finish can
+// make a refresh's answer stale.
 export const issue = (l, op) => ({ ...l, ops: [...l.ops, { ...op, done: null }] });
 
 // A write finished. A failed one is dropped at once, so the boxes go back to git's last answer.
@@ -44,7 +53,7 @@ export function settle(l, id, ok) {
 // A write still running (ours or the viewer's): its tick is a prediction, so nothing may commit on it.
 export const writing = (l) => l.ops.some((o) => o.done === null);
 
-// Something else wrote the index (a viewer hunk, a take-side): a refresh spanning it is stale too.
+// A write that sent no start has ended (a side taken, a hunk discarded): a refresh spanning it is stale too.
 export const bump = (l) => ({ ...l, gen: l.gen + 1 });
 
 // A refresh that started when the counter was `from` has git's answer. Apply it only if nothing was
@@ -57,17 +66,19 @@ export function land(l, from, now) {
 }
 
 // What the boxes show: git's last answer with the unconfirmed writes laid on top, in click order.
-export const shown = (files, l) => l.ops.reduce((out, o) => ticked(out, o.paths, o.stage), files);
+// (A viewer hunk, tick false, lays nothing: it doesn't stage its file whole.)
+export const shown = (files, l) => l.ops.reduce((out, o) => (o.tick === false ? out : ticked(out, o.paths, o.stage)), files);
 
-// The sidebar hearing the viewer (signals.js): `starting` (git.stage) ticks its file now; `finished`
-// (git.changed) settles that tick, or for a write with no tick (a hunk, a side taken) still makes
-// a refresh in flight stale, and asks for a refresh. null when neither is about this repo. note:
-// a failed write's message (naming its file), null when a write worked (clear an earlier one),
-// undefined to leave the note alone.
+// The sidebar hearing the viewer (signals.js): `starting` (git.stage) ticks its file now, or for a
+// hunk (tick: false) ticks nothing but still counts as a write running, so nothing commits under
+// it; `finished` (git.changed) settles that write, or for one that sent no start (a side taken, a
+// hunk discarded) still makes a refresh in flight stale. Either way it asks for a refresh. null
+// when neither is about this repo. note: a failed write's message (naming its file), null when a
+// write worked (clear an earlier one), undefined to leave the note alone.
 export function hear(l, starting, finished, root, on, now) {
   const start = sameRepo(starting, root, on) && Array.isArray(starting.paths), end = sameRepo(finished, root, on);
   if (!start && !end) return null;
-  if (start) l = issue(l, { id: starting.op ?? starting.n, paths: starting.paths, stage: Boolean(starting.stage), from: "viewer", t: now });
+  if (start) l = issue(l, { id: starting.op ?? starting.n, paths: starting.paths, stage: Boolean(starting.stage), from: "viewer", t: now, ...(starting.tick === false ? { tick: false } : {}) });
   if (!end) return { ledger: l, refresh: false, note: undefined };
   l = finished.op ? settle(l, finished.op, finished.ok !== false) : bump(l);
   const note = finished.error ? (finished.paths?.length === 1 ? `${finished.paths[0]}: ${finished.error}` : finished.error) : null;

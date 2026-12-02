@@ -1,6 +1,7 @@
 // Kept identical in mods/changes-view and mods/viewer (mods cannot import across folders).
 // Pure helpers for the signals the two mods send each other through shared values:
-//   "git.stage"   a write is about to run: { root, on, paths, stage, op, src, n } (the sidebar ticks now);
+//   "git.stage"   a write is about to run: { root, on, paths, stage, op, tick?, src, n } (the sidebar ticks
+//                 now; tick: false, a hunk: it ticks nothing, but lets nothing commit until the end);
 //   "git.changed" a write finished:        { root, on, paths?, op?, ok?, error?, src, n } (error: the
 //                 note to show, so a write that failed in one mod shows in the other too).
 // Each value is a JSON string (shared values are compared by value) holding the last KEEP signals,

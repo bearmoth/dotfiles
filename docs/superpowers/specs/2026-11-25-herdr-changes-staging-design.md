@@ -348,18 +348,57 @@ then hand-tested by Phil on the combined branch (lazygit, an agent's worktree, a
   - **Commit never runs on the boxes alone.** Every press is queued ("Committing…") and starts a
     fresh git read. It commits only once a read begun after the press has landed, no stage write is
     still running (the sidebar's in any folder, or a viewer file stage), and git has staged exactly
-    what Phil saw. Otherwise it refuses with the reason: what's staged changed, git couldn't be read,
-    or Phil moved to another folder. A stage that failed meanwhile keeps its own note (a held
-    `index.lock`) in front of the refusal. (Two PR #100 reviews found a commit could run on ticks
-    git hadn't made: after a failed stage, during a viewer stage, after a folder switch mid-write.)
+    what Phil saw. Otherwise it refuses with the reason: what's staged changed, git couldn't be
+    read, the folder in focus was being looked up so no read could start, or Phil moved to
+    another folder. A stage that failed meanwhile keeps its own note (a held `index.lock`) in
+    front of the refusal. (Two PR #100 reviews found a commit could run on ticks git hadn't
+    made: after a failed stage, during a viewer stage, after a folder switch mid-write.
+    2026-12-02, follow-up A8: the lookup case used to say git couldn't be read.)
+  - **The message is the one in the box at the press** (2026-12-02, follow-up A1; before, it was
+    read when the commit ran, so text typed during the wait went into the commit and was then
+    cleared). The box stays editable while the commit waits. Once the commit is in, only what was
+    committed is cleared: text typed on from a new line after it stays, without the committed
+    part. A box that was replaced, edited in the middle or carried on along the same line is left
+    exactly as it is, as the next message (it can't be told from a new message that starts
+    alike). If Phil has left the folder by then, the same is done to that folder's kept draft,
+    and to the box if he is back. Emptying the box during the wait doesn't cancel the commit. A
+    merge that ends or starts during the wait now counts as "what's staged changed", so a merge's
+    message can't go out on an ordinary commit (the note still says "what's staged changed";
+    a press made before the sidebar has shown a merge that started elsewhere is refused once).
+    A commit git refuses says why in its folder even if Phil left and came back meanwhile
+    (not yet if he is still away when it ends: that note is lost, as before).
+    Known limits: a second Cmd+Enter is ignored, without a note, from the first press until its
+    commit has ended, so a message fixed and pressed again during the wait isn't the one
+    committed; a new message whose first lines are the whole committed message loses those
+    lines; a merge replaced by another merge during the wait isn't noticed unless what's staged
+    differs. Not yet seen in the app: whether putting the kept text back moves the caret (the
+    tests fake the text box).
   - Known limit: a write herdr hasn't heard of can still go in if it lands between that read and
     `git commit`. Locally that is an instant (the folder watch forces another read for anything
-    sooner). It is wider for a remote folder (no watch) and for a viewer hunk stage (it sends no
-    start signal, so Commit can't wait for it);
+    sooner). It is wider for a remote folder (no watch). A viewer hunk stage or unstage used to
+    be in that window too (it sent no start signal, so Commit couldn't wait for it); since
+    2026-12-02 (follow-up A4) it says when it starts, with no tick, and Commit waits for its end
+    like a file stage's. If the hunk changed what's staged (an unstaged file became part-staged),
+    the commit is then refused as "what's staged changed"; a hunk on a file that stays
+    part-staged goes into the commit. A hunk discard sends no start: it doesn't write the index;
   - a failed commit says why in one line (a locked 1Password names the signing failure), keeping
     the message and what's staged.
 - **Checkboxes in one column on the right** of the tree, aligned however deep a file is nested,
   instead of after each name. Long names cut with `…` before the box.
+- **More than 1,000 changed files** (2026-12-02, follow-up A3). The tree draws the first 1,000
+  and says so under the list. Before, everything past them was dropped from the list itself:
+  the button said "Commit 1000 files" and committed 1,500, and the "what's staged changed" check
+  couldn't see a file past the 1,000th. Now every changed file is kept; only the rows are capped
+  (`tree.js`). The header count, the button, the commit's checks, Stage all's ticks and the
+  conflicts group cover them all, and a folder's box counts its files that have no row. No extra
+  git call: `git status` already listed them. Known limits, none measured in the app. The work
+  now grows with the whole list: at 50,000 files, in node without its JIT (the nearest stand-in
+  for the app's interpreter), rebuilding the list and tree takes about 60 to 80 ms on every
+  refresh, click and viewer signal, a repaint's own walks 12 ms, a commit press 10 to 50 ms, and
+  the stage log about 115 ms per bulk write (it goes with dotfiles#99). And a bulk write that has
+  to leave a conflict out names every other file one by one, which past roughly 20,000 files is
+  more than one command line holds, so that write fails and its ticks are dropped (the exact
+  error text hasn't been seen; before, it silently wrote only the first 1,000).
 - **The stage log is temporary.** It records the screen against git before and after each write,
   in Phil's real repos, without changing the timing it measures. Removal: dotfiles#99.
 
