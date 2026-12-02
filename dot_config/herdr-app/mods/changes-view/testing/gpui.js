@@ -22,10 +22,11 @@ export const TextareaState = { new: () => {
 // in spawned tasks are swallowed by herdr, so here they are collected in `errors` for the test
 // to check. Timers (cx.timer.after / every) are accepted and never run.
 export function runtime() {
-  const errors = [];
+  const errors = [], misuse = [];
   const make = () => {
     let live = true;
-    const use = (what) => { if (!live) throw new Error(`cx is no longer valid (${what})`); };
+    // misuse keeps every use of a dead cx, even one whose throw the mod then catches.
+    const use = (what) => { if (!live) { misuse.push(what); throw new Error(`cx is no longer valid (${what})`); } };
     const cx = {
       notify() { use("notify"); }, stop_propagation() { use("stop_propagation"); },
       spawn(fn) {
@@ -38,7 +39,7 @@ export function runtime() {
     return { cx, end() { live = false; } };
   };
   return {
-    errors,
+    errors, misuse,
     // One call from herdr into the view (a click, a key, init): its cx dies when the call returns.
     call(fn) { const c = make(); try { return fn(c.cx); } finally { c.end(); } },
   };

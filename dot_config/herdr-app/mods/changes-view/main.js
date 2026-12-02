@@ -111,12 +111,18 @@ export default class Changes extends View {
     this.watches = [root, extraWatch(root, gitDir)].filter(Boolean).map((path) => {
       const w = watcher(watchFolder, path);
       // Agents' worktrees, objects and lock files under .git can't change this status: skip those batches.
-      // A failed watch is started again by the next refresh (the 10 s timer at the latest).
-      cx.spawn(async (cx) => { try { await w.run((batch) => { if (!ignorable(batch, path, gitDir)) changed(cx); }); } catch { if (this.watched === root) this.watched = null; } });
+      // A failed watch is started again by the next refresh (the 10 s timer at the latest). A reload
+      // that throws is a bug here, not a failed watch: it is shown, and the watch goes on (watch.js).
+      cx.spawn(async (cx) => {
+        try { await w.run((batch) => { if (!ignorable(batch, path, gitDir)) changed(cx); }, (e) => this.fault(e, cx)); }
+        catch { if (this.watched === root) this.watched = null; }
+      });
       return w;
     });
   }
   unwatch() { for (const w of this.watches ?? []) w.stop(); this.watches = []; this.watched = null; }
+  // A reload after a folder change threw. herdr would swallow it with the task; say it instead.
+  fault(e, cx) { this.note = `Couldn't reload after a change: ${String(e).replace(/^Error: /, "")}`; cx.notify(); }
 
   // One visit to a folder: results from an earlier visit to the same folder are stale too.
   current(context) {

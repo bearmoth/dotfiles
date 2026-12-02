@@ -46,6 +46,7 @@ async function boot(repos, { merging, machine = null, message = "msg" } = {}) {
     // readFailed: the test made a read fail, so the panel's own error line is expected.
     done({ readFailed = false } = {}) {
       assert.deepEqual(rt.errors.map(String), [], "no error in a spawned task");
+      assert.deepEqual(rt.misuse, [], "no cx used after its call or task ended");
       if (!readFailed) assert.equal(c.error ?? null, null, "no read failed");
     },
   };
@@ -726,5 +727,29 @@ test("a viewer hunk that never reports back (the pane was closed mid-write): the
   ui.c.ledger = { ...ui.c.ledger, ops: ui.c.ledger.ops.map((o) => ({ ...o, t: o.t - 11000 })) }; // 11 s later
   ui.refresh(); await settle(); // the 10 s timer's refresh
   assert.deepEqual(commits().map((l) => l.files), [["a.js", "b.js"]]);
+  ui.done();
+});
+
+// The folder watch: a watch that is refused, against a reload that throws (dotfiles#65 follow-up A5).
+test("a reload that throws after a folder change is shown, and the watch keeps going", async () => {
+  const ui = await boot(two());
+  const refresh = ui.c.refresh; let thrown = 0;
+  ui.c.refresh = () => { thrown++; throw new Error("cx is no longer valid"); };
+  fire("/A", ["/A/a.js"]); await settle();
+  assert.equal(thrown, 1);
+  assert.equal(ui.c.note, "Couldn't reload after a change: cx is no longer valid");
+  ui.c.refresh = refresh; world.repos["/A"]["c.js"] = "??";
+  fire("/A", ["/A/c.js"]); await settle();
+  assert.deepEqual(ui.c.files.map((f) => f.path), ["a.js", "b.js", "c.js"], "the next change still reloads");
+  ui.done();
+});
+
+test("a watch herdr takes back (reclaimed, the shared pool full) says nothing, and is started again by the next refresh", async () => {
+  const ui = await boot(two());
+  assert.equal(world.watchers.length, 1);
+  world.watchers[0].fail(new Error("too many watched folders")); await settle();
+  assert.equal(ui.c.note, null); assert.equal(ui.c.watched, null);
+  ui.refresh(); await settle();
+  assert.deepEqual(world.watchers.map((w) => w.path), ["/A", "/A"]);
   ui.done();
 });

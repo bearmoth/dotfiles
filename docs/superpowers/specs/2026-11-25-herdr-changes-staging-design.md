@@ -410,6 +410,19 @@ then hand-tested by Phil on the combined branch (lazygit, an agent's worktree, a
   `pane.js`, tested with a fake `cx` that expires the way herdr's does). Neither `herdr-app
   check` nor `herdr-app status` can catch this kind: check never opens a diff, and a swallowed
   task error never reaches status.
+- **A fault around the folder watch is now said** (2026-12-02, follow-up A5). Two places lost
+  errors. Both panes wrapped their watch in one `catch {}` meant for "herdr took the watch
+  back", and it also swallowed an error thrown by the reload the watch triggers. And the diff
+  pane's watch start-up task (the one the bug above threw in) had no catch at all, so herdr
+  swallowed it. Now: a failed watch is still quiet (the sidebar starts it again at its next
+  refresh; a diff pane stays as last loaded), while a reload that throws, or a start-up that
+  throws, is shown, in the sidebar's note line ("Couldn't reload after a change: …") or the
+  diff pane's header ("Reload failed: …"), and the watch carries on (`watcher` in `watch.js`,
+  `watchItem` in `pane.js`). Either line stays until something else sets or clears that slot; a
+  later reload that works does not clear it. In the sidebar that is a stage, a commit press,
+  opening a file, another folder, or a failed write heard from the diff pane. In the diff pane it
+  is a stage action, a sidebar write on that file, or another file. Still swallowed by herdr: an error thrown later, inside
+  the task a reload spawns, and a reload started by a timer rather than by the watch.
 
 ### Later, if needed
 - **One watcher per repo.** Every diff pane watches on its own, out of the 64 watches herdr shares

@@ -1,7 +1,7 @@
 // node --test mods/viewer  (pure helpers only)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loads, clampScroll, overlayRows, watchItem } from "./pane.js";
+import { loads, clampScroll, overlayRows, watchItem, reloadFailed } from "./pane.js";
 
 test("loads: one that finishes after a later one was used is thrown away", () => {
   const l = loads();
@@ -40,7 +40,8 @@ test("overlayRows: rows on screen, minus the one under the pinned section header
 function host() {
   const make = () => {
     let ok = true;
-    const cx = { spawn(fn) { if (!ok) throw new TypeError("cx is no longer valid"); Promise.resolve().then(() => fn(make().cx)).catch(() => {}); } };
+    const dead = () => { if (!ok) throw new TypeError("cx is no longer valid"); };
+    const cx = { notify: dead, spawn(fn) { dead(); Promise.resolve().then(() => fn(make().cx)).catch(() => {}); } };
     return { cx, end: () => { ok = false; } };
   };
   return make();
@@ -58,11 +59,12 @@ function folders() {
   return { watchFolder, watched, fire: (path, batch) => pending.get(path)(batch) };
 }
 const linked = { kind: "diff", root: "/wt", rel: "a.txt" };
+const noFault = (e) => { throw new Error(`unexpected fault: ${e}`); };
 const exec = async () => ({ code: 0, stdout: "/main/.git/worktrees/wt\n" });
 
 test("watchItem: a diff opened from render (its cx gone before git answers) still watches its folder and git dir", async () => {
   const h = host(), f = folders();
-  watchItem(h.cx, linked, { exec, watchFolder: f.watchFolder }, () => true, () => {});
+  watchItem(h.cx, linked, { exec, watchFolder: f.watchFolder }, () => true, () => {}, noFault);
   h.end(); // render returned
   await settle();
   assert.deepEqual(f.watched, ["/wt", "/main/.git/worktrees/wt"]);
@@ -70,7 +72,7 @@ test("watchItem: a diff opened from render (its cx gone before git answers) stil
 
 test("watchItem: lazygit's git add (an index write) reloads with a usable cx", async () => {
   const h = host(), f = folders(), reloads = [];
-  watchItem(h.cx, linked, { exec, watchFolder: f.watchFolder }, () => true, (cx) => { reloads.push(cx); cx.spawn(() => {}); });
+  watchItem(h.cx, linked, { exec, watchFolder: f.watchFolder }, () => true, (cx) => { reloads.push(cx); cx.spawn(() => {}); }, noFault);
   h.end();
   await settle();
   f.fire("/main/.git/worktrees/wt", ["/main/.git/worktrees/wt/index.lock", "/main/.git/worktrees/wt/index"]);
@@ -81,7 +83,7 @@ test("watchItem: lazygit's git add (an index write) reloads with a usable cx", a
 test("watchItem: nothing starts once the pane shows something else before git answers", async () => {
   const h = host(), f = folders();
   let live = true;
-  watchItem(h.cx, linked, { exec, watchFolder: f.watchFolder }, () => live, () => {});
+  watchItem(h.cx, linked, { exec, watchFolder: f.watchFolder }, () => live, () => {}, noFault);
   live = false; h.end();
   await settle();
   assert.deepEqual(f.watched, []);
@@ -89,9 +91,79 @@ test("watchItem: nothing starts once the pane shows something else before git an
 
 test("watchItem: a file item watches its folder at once; remote items aren't watched", async () => {
   const h = host(), f = folders();
-  watchItem(h.cx, { kind: "file", root: "/r" }, { exec, watchFolder: f.watchFolder }, () => true, () => {});
-  assert.equal(watchItem(h.cx, { kind: "diff", root: "/r", on: "box" }, { exec, watchFolder: f.watchFolder }, () => true, () => {}).length, 0);
+  watchItem(h.cx, { kind: "file", root: "/r" }, { exec, watchFolder: f.watchFolder }, () => true, () => {}, noFault);
+  assert.equal(watchItem(h.cx, { kind: "diff", root: "/r", on: "box" }, { exec, watchFolder: f.watchFolder }, () => true, () => {}, noFault).length, 0);
   h.end();
   await settle();
   assert.deepEqual(f.watched, ["/r"]);
+});
+
+test("watchItem: a reload that throws is reported, not swallowed, and the next change still reloads", async () => {
+  const h = host(), f = folders(), faults = [];
+  let n = 0;
+  watchItem(h.cx, { kind: "file", root: "/r" }, { exec, watchFolder: f.watchFolder }, () => true, () => { if (++n === 1) throw new Error("cx is no longer valid"); }, (e, cx) => { cx.notify(); faults.push(String(e)); });
+  h.end();
+  await settle();
+  f.fire("/r", ["/r/a.txt"]); await settle();
+  f.fire("/r", ["/r/a.txt"]); await settle();
+  assert.equal(n, 2);
+  assert.deepEqual(faults, ["Error: cx is no longer valid"]);
+});
+
+test("watchItem: a watch that is refused (the shared pool is full) is not reported as a fault", async () => {
+  const h = host(), faults = [];
+  const refused = () => { const p = Promise.reject(new Error("too many watched folders")); p.cancel = () => {}; return p; };
+  watchItem(h.cx, { kind: "file", root: "/r" }, { exec, watchFolder: refused }, () => true, () => {}, (e) => faults.push(String(e)));
+  h.end();
+  await settle();
+  assert.deepEqual(faults, []);
+});
+
+test("watchItem: a fault while a diff's watches are being started (after git answers) is reported too", async () => {
+  // The stale-cx bug's own path: the start-up task threw, and herdr swallowed the task's error.
+  const f = folders(), faults = [];
+  const broken = () => { throw new Error("cx is no longer valid"); };
+  // render's cx is dead by then; each task's own cx repaints fine but can't spawn.
+  const h = { notify: broken, spawn(fn) { Promise.resolve().then(() => fn({ spawn: broken, notify() {} })).catch(() => {}); } };
+  watchItem(h, linked, { exec, watchFolder: f.watchFolder }, () => true, () => {}, (e, cx) => { cx.notify(); faults.push(String(e)); });
+  await settle();
+  assert.deepEqual(faults, ["Error: cx is no longer valid"]);
+});
+
+test("watchItem: a fault after the pane has moved on to something else is not reported there", async () => {
+  const h = host(), f = folders(), faults = [];
+  let live = true;
+  watchItem(h.cx, { kind: "file", root: "/r" }, { exec, watchFolder: f.watchFolder }, () => live, () => { live = false; throw new Error("late"); }, (e) => faults.push(String(e)));
+  h.end(); await settle();
+  f.fire("/r", ["/r/a.txt"]); await settle();
+  assert.deepEqual(faults, []);
+});
+
+test("reloadFailed: the header's line for a reload that threw", () => {
+  assert.equal(reloadFailed(new Error("cx is no longer valid")), "Reload failed: cx is no longer valid");
+  assert.equal(reloadFailed("boom"), "Reload failed: boom");
+});
+
+test("watchItem: called with no fault handler it refuses at once, rather than swallow faults later", () => {
+  const h = host(), f = folders();
+  assert.throws(() => watchItem(h.cx, { kind: "file", root: "/r" }, { exec, watchFolder: f.watchFolder }, () => true, () => {}), /onFault/);
+  assert.deepEqual(f.watched, []);
+});
+
+test("watchItem: a start-up fault after the pane has moved on is not reported in the file it shows now", async () => {
+  const h = host(), f = folders(), faults = [];
+  let live = true;
+  // git answers with nothing usable, and by then the pane shows another file.
+  const odd = async () => { live = false; return { code: 0 }; };
+  watchItem(h.cx, linked, { exec: odd, watchFolder: f.watchFolder }, () => live, () => {}, (e) => faults.push(String(e)));
+  h.end(); await settle();
+  assert.deepEqual(faults, []); assert.deepEqual(f.watched, []);
+});
+
+test("watchItem: a diff's reload that throws is reported like a file's (through its git dir watch too)", async () => {
+  const h = host(), f = folders(), faults = [];
+  watchItem(h.cx, linked, { exec, watchFolder: f.watchFolder }, () => true, () => { throw new Error("boom"); }, (e, cx) => { cx.notify(); faults.push(String(e)); });
+  h.end(); await settle();
+  f.fire("/main/.git/worktrees/wt", ["/main/.git/worktrees/wt/index"]); await settle();
+  assert.deepEqual(faults, ["Error: boom"]);
 });

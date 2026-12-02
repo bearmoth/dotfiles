@@ -68,6 +68,41 @@ test("watcher: a watch that fails (reclaimed, too many folders) ends the run wit
   await assert.rejects(done, /gone/);
 });
 
+test("watcher: an error thrown by the callback is the caller's fault, not the watch's: it is handed over and the watch goes on", async () => {
+  const { watchFolder, calls } = fakeWatch(), w = watcher(watchFolder, "/r"), got = [], faults = [];
+  let failed = false;
+  w.run((batch) => { if (!got.length) { got.push("threw"); throw new Error("cx is no longer valid"); } got.push(batch); }, (e) => faults.push(String(e)))
+    .catch(() => { failed = true; });
+  calls[0].change(); await tick();
+  calls[1].change(); await tick();
+  assert.deepEqual(got, ["threw", ["/r"]]);
+  assert.deepEqual(faults, ["Error: cx is no longer valid"]);
+  assert.equal(failed, false); assert.equal(calls.length, 3);
+});
+
+test("watcher: a watch that fails is not a fault: the run ends with the watch's error and the fault handler isn't called", async () => {
+  const { watchFolder, calls } = fakeWatch(), w = watcher(watchFolder, "/r"), faults = [];
+  const done = w.run(() => {}, (e) => faults.push(e));
+  calls[0].fail();
+  await assert.rejects(done, /gone/);
+  assert.deepEqual(faults, []);
+});
+
+test("watcher: with no fault handler given, a callback's error ends the run with that error (never swallowed)", async () => {
+  const { watchFolder, calls } = fakeWatch(), w = watcher(watchFolder, "/r");
+  const done = w.run(() => { throw new Error("boom"); });
+  calls[0].change();
+  await assert.rejects(done, /boom/);
+});
+
+test("watcher: a fault handler that itself throws doesn't end the watch", async () => {
+  const { watchFolder, calls } = fakeWatch(), w = watcher(watchFolder, "/r");
+  let n = 0, failed = false;
+  w.run(() => { n++; throw new Error("boom"); }, () => { throw new Error("worse"); }).catch(() => { failed = true; });
+  calls[0].change(); await tick(); calls[1].change(); await tick();
+  assert.equal(n, 2); assert.equal(failed, false);
+});
+
 // A main checkout of the big repo: 58 agents' worktrees keep their git dirs under its .git.
 const R = "/m", G = "/m/.git";
 test("ignorable: other worktrees' git dirs, shared objects and lock files under .git wake nothing", () => {

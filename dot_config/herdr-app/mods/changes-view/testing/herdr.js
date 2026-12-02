@@ -38,8 +38,8 @@ export const theme = () => ({}), run = () => {}, checking = () => true, nextComm
 // The only file there is to read: a merge's message (world.mergeMsg[folder]).
 export const readTextFile = async (path) => (path.endsWith("/.git/MERGE_MSG") ? world.mergeMsg[path.slice(0, -"/.git/MERGE_MSG".length)] ?? null : null), writeTextFile = async () => {};
 export function watchFolder(path) {
-  let fire; const p = new Promise((r) => (fire = r));
-  p.cancel = () => fire([]); world.watchers.push({ path, fire });
+  let fire, fail; const p = new Promise((res, rej) => { fire = res; fail = rej; });
+  p.cancel = () => fire([]); world.watchers.push({ path, fire, fail }); // fail(error): herdr takes the watch back
   return p;
 }
 

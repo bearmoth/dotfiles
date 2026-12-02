@@ -33,16 +33,30 @@ export function ignorable(batch, root, gitDir) {
 
 // Waits on one folder until stopped, calling onChange(batch) after each batch of changes. stop() releases
 // the pending watch at once (FolderWatch.cancel), so a folder no longer shown isn't held, and the
-// 64 watches herdr shares between every mod aren't used up by stale loops. A watch that fails
-// (reclaimed, over the Linux size limit) rejects run(); the caller falls back on its timer.
+// 64 watches herdr shares between every mod aren't used up by stale loops. Two things can go wrong,
+// and they are kept apart:
+// - the watch itself fails (reclaimed, the pool full, over the Linux size limit): expected now and
+//   then. run() rejects with it, and the caller falls back on its timer or stays as it is;
+// - onChange throws: a bug in the caller's reload, which a spawned task would swallow. It goes to
+//   onFault(error) and the watch carries on. A caller that gives no onFault gets the error as
+//   run()'s rejection instead, where it can't tell it from a failed watch: always give one.
 export function watcher(watchFolder, path) {
   let live = true, pending = null;
   return {
-    async run(onChange) {
+    async run(onChange, onFault) {
       while (live) {
         pending = watchFolder(path);
         const batch = await pending;
-        if (live) onChange(batch);
+        if (!live) break;
+        try { onChange(batch); } catch (e) {
+          if (!onFault) throw e;
+          // A report that itself throws is let go (what it set before throwing stays; a repaint
+          // may be all that is lost): rethrowing would end the watch, and herdr
+          // would swallow it with the task anyway. (Each mod's tests make a report with a dead cx
+          // fail.) Only a throw as onChange is called is caught here; an async onChange's later
+          // error would not be.
+          try { onFault(e); } catch { /* keep watching */ }
+        }
       }
     },
     stop() { live = false; pending?.cancel?.(); },
