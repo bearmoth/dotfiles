@@ -7,7 +7,8 @@
 // - the viewer's signals are handed to heard() by hand: render's reading of the shared values
 //   (since(), the timer that calls heard) and the viewer's own signal shape aren't exercised;
 // - ui.committing() restates render's own expression for the button, so it can drift from render;
-// - every fake folder is its own repo root, so mixing up a folder and its root wouldn't show;
+// - every fake folder is its own repo root, apart from one put inside a repo for the root lookup
+//   (world.inside), so mixing up a folder and its root mostly wouldn't show;
 // - main.js keeps module state (the folder roots it has looked up) across the tests in this file.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -259,7 +260,7 @@ test("a press when no read can start (the folder's root is still being looked up
   world.hold.add("root"); world.cwd = "/never-resolves"; // moved, and the panel hasn't caught up
   ui.press(); await settle();
   assert.equal(commits().length, 0);
-  assert.equal(ui.c.note, "Not committed: the folder in focus was still being looked up when you pressed Commit. Try again."); assert.equal(ui.committing(), false);
+  assert.equal(ui.c.note, "Not committed: git wasn't read, because the folder in focus was being looked up. Try again."); assert.equal(ui.committing(), false);
   ui.done();
 });
 
@@ -571,8 +572,9 @@ test("a press during a folder lookup with an older read still running: the looku
     if (first === "root") { release("root"); await settle(); world.cwd = "/A"; release("status"); await settle(); }
     else { release("status"); await settle(); }
     assert.equal(commits().length, 0);
-    assert.equal(ui.c.note, "Not committed: the folder in focus was still being looked up when you pressed Commit. Try again.", first);
+    assert.equal(ui.c.note, "Not committed: git wasn't read, because the folder in focus was being looked up. Try again.", first);
     world.hold.clear(); while (world.held.root.length) release("root"); while (world.held.status.length) release("status"); await settle();
+    ui.done();
   }
 });
 
@@ -587,4 +589,15 @@ test("a press during a lookup that lands in the same repo, then a read begun aft
   assert.equal(commits().length, 0);
   assert.match(ui.c.note, /Not committed: git couldn't be read/);
   ui.done({ readFailed: true });
+});
+
+test("the focus moves to a folder not looked up yet after the press, and no read can start: the lookup is the reason then too", async () => {
+  const ui = await boot({ "/A": { "a.js": " M", "b.js": "M " }, "/looked-up-later": { "c.js": "M " } });
+  world.hold.add("status"); ui.refresh(); await settle(); // an older read, in flight
+  ui.press(); await settle(); // the root is known: it waits for a read begun after the older one
+  world.hold.add("root"); world.cwd = "/looked-up-later";
+  release("status"); await settle(); // the older read lands; the next can't start
+  assert.equal(commits().length, 0);
+  assert.equal(ui.c.note, "Not committed: git wasn't read, because the folder in focus was being looked up. Try again.");
+  ui.done();
 });
