@@ -379,6 +379,14 @@ then hand-tested by Phil on the combined branch (lazygit, an agent's worktree, a
     the message and what's staged.
 - **Checkboxes in one column on the right** of the tree, aligned however deep a file is nested,
   instead of after each name. Long names cut with `…` before the box.
+- **More than 1,000 changed files** (2026-12-02, follow-up A3). The tree draws the first 1,000
+  and says so under the list. Before, everything past them was dropped from the list itself:
+  the button said "Commit 1000 files" and committed 1,500, and the "what's staged changed" check
+  couldn't see a file past the 1,000th. Now every changed file is kept; only the rows are capped
+  (`tree.js`). The header count, the button, the commit's checks, Stage all's ticks and the
+  conflicts group cover them all, and a folder's box counts its files that have no row. No extra
+  git call: `git status` already listed them. Known limit: with tens of thousands of changed
+  files each repaint walks the whole list several times; not measured in the app.
 - **The stage log is temporary.** It records the screen against git before and after each write,
   in Phil's real repos, without changing the timing it measures. Removal: dotfiles#99.
 
