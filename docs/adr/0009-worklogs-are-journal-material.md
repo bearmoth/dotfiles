@@ -67,3 +67,7 @@ The two existing wiki worklogs (`Engagement PKB/log/2026-07.md`, `Tech Notes/log
 - The PKB never again receives first-person material; its worklog-era `log/` is deleted, and the off-schema-destination eos-issue is resolved.
 - The record of a session exists immediately (queue entry, pulse-visible) but materialises in vaults only at triage — accepted, with the `queue` pulse line as the honesty mechanism.
 - A lost/wiped machine loses its un-drained queue entries — accepted risk, bounded by triage cadence.
+
+## Amendment (2026-12-14)
+
+The Stop hook is removed (Phil, 2026-12-14), so nothing is queued at session end and no session is asked to write its own capture. Why: the nudge cost one extra agent turn per significant session (437 since July, about 10 a day in December) and could raise a permission prompt; of what it produced, only session captures had a reader (`/diary`), and it wrote those for personal-context sessions only. The `/diary` skill now writes a session capture itself, from the transcript, for a run whose detail a diary entry links; that covers work-context and pi sessions too. The queue, its drain and the Journal ledger are unchanged by this amendment and now have no producer; retiring them is a separate step. This supersedes #111 (ask for the capture only).

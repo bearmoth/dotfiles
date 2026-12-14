@@ -16,7 +16,7 @@ layer, then `chezmoi apply` re-renders both; verify with `eos-resolve`.
 
 Schema notes: roles are only `wiki`/`journal`, one vault per (context, role);
 `exposure` is `org`/`personal` per vault (who may see it) and `private` is a
-separate boolean (contents sensitive — governs the read ACL + taint); the two
+separate boolean (contents sensitive); the two
 are orthogonal (ADR-0008: personal ≠ private). A workplace context carries
 `span: {start, end}` (era — default
 subject for dated journal notes); `roleless:` vaults are visible but never
@@ -44,16 +44,12 @@ On-demand deep report backing the pilot's exit criteria (#14/#17); the
 SessionStart pulse is its one-line summary. Report, per routine:
 
 1. **Worklog coverage** — entries in each context wiki `log/YYYY-MM.md` over
-   the audit window (count + dates present) vs `stop_nudge` events.
+   the audit window (count + dates present).
 2. **Session-capture coverage** — files in Journal `captures/sessions/` over
    the window.
 3. **Triage debt** — `eos-resolve pulse --json`: `_inbox` count +
    oldest-age; de-spec queue count + oldest-age; ingestion staleness.
-4. **Gate trips & guardrail blocks** — from
-   `~/.local/state/engineering-os/audit.jsonl` (`gate_trip`,
-   `guardrail_block`, `taint_set`, `stop_nudge` events): counts, and
-   whether any gate trip looks like a false positive (flag for ADR-0005's
-   evidence-based revisit).
+4. (Retired 2026-12-14: the gate, Stop and guardrail hooks are removed.)
 5. **Offer acceptance** — best-effort: ADRs/reflections/de-spec queue
    entries created in the window vs offers visible in recent session
    captures.

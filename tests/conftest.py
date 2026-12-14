@@ -5,8 +5,6 @@ import pathlib
 import pytest
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
-TAINT_GATE = REPO / "dot_claude" / "hooks" / "executable_eos-taint-gate.py"
-GUARDRAIL = REPO / "dot_claude" / "hooks" / "executable_eos-git-guardrail.py"
 RESOLVER = REPO / "dot_local" / "bin" / "executable_eos-resolve"
 PUSH_GATE = REPO / "dot_local" / "bin" / "executable_eos-push-gate"
 
@@ -18,16 +16,6 @@ def _load(path, name):
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
     return mod
-
-
-@pytest.fixture
-def taint_gate():
-    return _load(TAINT_GATE, "eos_taint_gate")
-
-
-@pytest.fixture
-def guardrail():
-    return _load(GUARDRAIL, "eos_git_guardrail")
 
 
 @pytest.fixture

@@ -58,3 +58,5 @@ Kept only while the Easygo roleless vault exists — the one remaining legitimat
 **Amended 2026-08-11 (ADR-0010):** authority over these gates — whose approval
 counts, how it may travel, and what any future relaxation must satisfy — is
 defined by [ADR-0010](0010-authority-is-granted-per-decision-class.md).
+
+**Amended 2026-12-14 (Phil):** the vault gate hook (`eos-taint-gate`) is removed. Rule 1 (cross-context reads of a `private: true` vault are denied) and the taint backstop are no longer enforced by anything, and `org_write_cross_context` is no longer logged. Evidence on the work laptop: 6 taint prompts since November, two of them on commands that write nothing (`test -d` and a resolver lookup, both naming the org wiki after a Journal read); 25 read denials since July, logged without a path; about 160 ms added to every Read, Grep, Glob, Edit, Write and Bash call. `exposure` and `private` stay in the registry, and the push gate is unchanged. This supersedes the narrower change proposed in #112 (keep only the read rule).

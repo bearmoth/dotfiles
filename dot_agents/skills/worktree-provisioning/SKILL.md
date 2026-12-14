@@ -45,16 +45,13 @@ Durable notes/worklogs cite the tuple **(context, owner/repo, ticket-ref,
 branch)** — never filesystem paths: a note must survive deletion of every
 worktree it was written from.
 
-## Guardrail (enforced by hook, ADR-0004)
+## Default-branch checkouts (ADR-0004)
 
-Mutating git (commit/pull/merge/rebase/branch-create) is blocked on a repo's
-default-branch checkout that isn't the session's own workspace root.
-The exception is a fast-forward-only sync from origin: `git pull --ff-only` and `git merge --ff-only origin/<default>` are allowed, a plain `pull` is not.
-The hook parses the command, so only git actually being run is checked, never words inside another program's quoted arguments.
-Vaults
-are exempt (vault ≠ repo — commit-on-main is their designed write path).
-An unresolvable repo is blocked loudly: fix the registry
-(registry-maintenance), don't work around it.
+A repo's default-branch checkout is a read-only mirror of origin: commit,
+merge, rebase and branch in a worktree. A fast-forward-only sync from
+origin is fine there (`git pull --ff-only`). The checkout a session
+started in is its own workspace, and vaults commit on main by design.
+No hook enforces this since 2026-12-14; the rule is yours to keep.
 
 ## Cleanup sweep (user-triggered only)
 

@@ -1,5 +1,4 @@
-"""ADR-0009 pipeline: eos-queue CLI, the Stop-hook queue nudge, and the
-queue+ledger pulse. Everything runs against tmp_path state — no live
+"""ADR-0009 pipeline: eos-queue CLI and the queue+ledger pulse. Everything runs against tmp_path state — no live
 registry, no vault mounts."""
 
 import argparse
@@ -12,7 +11,6 @@ import pytest
 from conftest import REPO, _load
 
 QUEUE = REPO / "dot_local" / "bin" / "executable_eos-queue"
-STOP = REPO / "dot_claude" / "hooks" / "executable_eos-stop.py"
 
 
 @pytest.fixture
@@ -90,54 +88,6 @@ def test_drain_archives_by_id_and_is_idempotent(queue):
 
 def test_list_tolerates_absence(queue):
     assert entries(queue) == []
-
-
-# ------------------------------------------------------------- stop hook ----
-
-
-MOUNTS = {
-    "contexts": {
-        "easygo": {"vaults": {"wiki": {"name": "PKB", "path": "/vaults/pkb"}}},
-        "personal": {"vaults": {"journal": {"name": "Journal", "path": "/vaults/journal"}}},
-    }
-}
-
-
-def run_stop(tmp_path, monkeypatch, capsys, context):
-    mod = _load(STOP, "eos_stop")
-    monkeypatch.setattr(mod, "STATE", str(tmp_path / "state"))
-    transcript = tmp_path / "transcript.jsonl"
-    edit = json.dumps({"message": {"content": [{"type": "tool_use", "name": "Edit", "input": {}}]}})
-    transcript.write_text((edit + "\n") * 5)
-    ctx = {
-        "context": context, "branch": "main", "ticket": None,
-        "repo": {"slug": "bearmoth/dotfiles"},
-    }
-    monkeypatch.setattr(
-        mod, "eos_json",
-        lambda args: ctx if args[0] == "context" else MOUNTS,
-    )
-    mod.main({
-        "session_id": f"sess-{context}",  # one nudge per session, by design
-        "transcript_path": str(transcript),
-        "cwd": str(tmp_path),
-    })
-    out = capsys.readouterr().out
-    return json.loads(out)["reason"] if out.strip() else None
-
-
-def test_stop_nudges_queue_never_wiki(tmp_path, monkeypatch, capsys):
-    reason = run_stop(tmp_path, monkeypatch, capsys, "easygo")
-    assert "eos-queue add --kind work-record" in reason
-    assert "--context easygo" in reason
-    assert "--session sess-easygo" in reason
-    assert "--kind knowledge" in reason
-    assert "log/" not in reason  # no wiki worklog task, ever (ADR-0009)
-
-
-def test_stop_capture_only_for_journal_context(tmp_path, monkeypatch, capsys):
-    assert "SESSION CAPTURE" not in run_stop(tmp_path, monkeypatch, capsys, "easygo")
-    assert "SESSION CAPTURE" in run_stop(tmp_path, monkeypatch, capsys, "personal")
 
 
 # ----------------------------------------------------------------- pulse ----

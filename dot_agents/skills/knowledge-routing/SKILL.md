@@ -99,8 +99,8 @@ Report counts drained + remaining for both queues (feeds `routines-audit`).
 
 Queue: `WIP/De-spec Queue.md` in Tech Notes (entries: title, source pointer,
 date, why — transient plumbing, exempt from the output bar; a `## Drained`
-section logs outcomes). Flagging into the queue is exposure-downward and
-never taint-gated. Drain one candidate per invocation, oldest first
+section logs outcomes). Flagging into the queue is exposure-downward.
+Drain one candidate per invocation, oldest first
 (docs/de-specification.md in bearmoth/dotfiles has the full workflow):
 
 1. Read the source note; **close it**; teach the pattern fresh from
