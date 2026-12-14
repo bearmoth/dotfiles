@@ -1,0 +1,45 @@
+#!/bin/bash
+# Third-party agent skills, installed by the `skills` CLI (npx skills) instead
+# of being vendored into this repo, so `npx skills update -g` can update them.
+#
+# Layout: the real copy lives in ~/.agents/skills/<name>, which pi, Codex and
+# the other agents that follow the standard convention read directly. Claude
+# Code gets a relative symlink at ~/.claude/skills/<name>. Naming `pi` as a
+# second agent is what makes the CLI symlink: with `claude-code` alone it has
+# a single target and copies the skill into ~/.claude/skills instead.
+#
+# The CLI's global lock is ~/.local/state/skills/.skill-lock.json. It records
+# the commit of each install and changes on every update, so it is
+# deliberately not managed here.
+#
+# run_onchange: re-runs only when this file changes (a source added or
+# removed). Day-to-day updates are `npx skills update -g`.
+# Skills of Phil's own are chezmoi-managed in dot_agents/skills/ instead.
+set -uo pipefail
+
+{{ includeTemplate "npm-tools" . }}
+
+if ! npm_tier_available; then
+	echo "agent skills: pinned npm not found; skipping (re-run chezmoi apply once node is installed)" >&2
+	exit 0
+fi
+NPX="$(dirname "$NPM_TIER_NPM")/npx"
+
+# Anonymous usage telemetry and skills.sh audit calls off.
+export DISABLE_TELEMETRY=1
+
+SOURCES=(
+	mattpocock/skills
+	github/gh-stack
+)
+
+failed=()
+for src in "${SOURCES[@]}"; do
+	echo "agent skills: installing all skills from $src"
+	"$NPX" -y skills add "$src" -g -a claude-code pi -s '*' -y </dev/null || failed+=("$src")
+done
+
+if [ "${#failed[@]}" -gt 0 ]; then
+	echo "Warning: failed to install skills from: ${failed[*]}" >&2
+fi
+exit 0

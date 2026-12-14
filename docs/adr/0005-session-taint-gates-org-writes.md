@@ -23,3 +23,7 @@ Two hard edges:
 ## Amendment (2026-07-28, ADR-0008)
 
 This ADR set taint on any *touch* of a private path, including writes *into* the Journal — which tripped the gate on the end-of-session worklog routine (a false positive on nearly every session; see the 2026-07-28 audit). [ADR-0008](0008-personal-is-not-private.md) demotes taint to a transitional backstop: it is set only by an actual same-context **read** from a `private: true` vault; writes-down never taint; cross-context private reads are hard-denied upstream. "Reads stay unrestricted everywhere" is amended — private-vault reads are now same-context-only. Retirement of the taint machinery is data-triggered (see ADR-0008).
+
+## Amendment (2026-12-14)
+
+The hook is removed (Phil, 2026-12-14). Nothing sets or checks session taint. See the amendment of the same date in [ADR-0008](0008-personal-is-not-private.md).

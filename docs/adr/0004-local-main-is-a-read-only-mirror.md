@@ -26,3 +26,7 @@ Enforcement is one deterministic git-guardrails hook rule: mutating git commands
 The hook gains one carve-out: a **fast-forward-only sync** (`git pull --ff-only`, `git merge --ff-only origin/<default>`) is allowed on a mirror. It can only move the mirror to a commit origin already has, so no local work lands there, and refusing it was over-blocking. A plain `pull` (which can create a merge commit or conflicts), a non-ff merge, `rebase`, `commit` and branch creation stay blocked. "Never `git pull` a checkout to freshen it" is relaxed accordingly: freshening is still unnecessary for provisioning, but no longer forbidden.
 
 The hook now parses the command into simple commands instead of matching text, so words inside another program's quoted arguments, heredocs or `echo` strings no longer trigger it. Targets it cannot resolve statically (`git -C $var`) still fail closed.
+
+## Amendment (2026-12-14)
+
+The guardrail hook is removed (Phil, 2026-12-14). The rule stands as an instruction, in the worktree-provisioning skill and the global `CLAUDE.md`, and nothing enforces it. Evidence on the work laptop: 197 blocks since August, 59 on a default-branch checkout, 125 because the hook could not resolve the command's target and failed closed, 13 because the repo resolved to no context. This supersedes #114.

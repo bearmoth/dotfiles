@@ -15,13 +15,14 @@ tests/
 # Exceptions — specific .md files that should be managed
 !.claude/CLAUDE.md
 !.claude/skills/**
+!.agents/skills/**
 !.claude/commands/**
 # pi modes extension docs (spec, ADRs, glossary, futures) travel with the code.
 # JOURNAL.md deliberately excluded: it's machine-local troubleshooting notes
 # ("what isn't working well on THIS machine"), not portable state — managing
 # it meant constant drift. Exceptions are listed per-file because a broad
 # `!*.md` exception would out-rank any JOURNAL.md ignore line.
-!.pi/agent/extensions/modes/CONTEXT.md
+!.pi/agent/extensions/modes/GLOSSARY.md
 !.pi/agent/extensions/modes/DESIGN.md
 !.pi/agent/extensions/modes/FUTURES.md
 !.pi/agent/extensions/modes/ORCHESTRATE-SPEC.md

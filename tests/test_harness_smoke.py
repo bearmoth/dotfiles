@@ -1,6 +1,5 @@
-def test_modules_load(taint_gate, resolver):
-    # Both scripts import cleanly despite non-.py names / executable_ prefix.
-    assert hasattr(taint_gate, "main")
+def test_modules_load(resolver):
+    # The script imports cleanly despite its non-.py name / executable_ prefix.
     assert hasattr(resolver, "all_vaults")
 
 

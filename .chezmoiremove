@@ -19,6 +19,14 @@
 .oh-my-zsh
 .config/zsh/oh-my-zsh.sh
 
+# Retired Engineering OS hooks (2026-12-14): the vault gate, the Stop nudge
+# and the git guardrail. Nothing gates vault reads or writes or git commands
+# now, and /diary writes session captures itself from the transcripts
+# (amendments of that date in ADR-0004, ADR-0008 and ADR-0009).
+.claude/hooks/eos-taint-gate.py
+.claude/hooks/eos-stop.py
+.claude/hooks/eos-git-guardrail.py
+
 # Retired herdr-app stage log (dotfiles#99): a temporary staging diagnostic in
 # the changes-view and viewer mods. chezmoi leaves a target behind when its
 # source goes, and a leftover stagelog.test.js would keep being picked up by
