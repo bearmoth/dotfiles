@@ -22,7 +22,7 @@ tests/
 # ("what isn't working well on THIS machine"), not portable state — managing
 # it meant constant drift. Exceptions are listed per-file because a broad
 # `!*.md` exception would out-rank any JOURNAL.md ignore line.
-!.pi/agent/extensions/modes/CONTEXT.md
+!.pi/agent/extensions/modes/GLOSSARY.md
 !.pi/agent/extensions/modes/DESIGN.md
 !.pi/agent/extensions/modes/FUTURES.md
 !.pi/agent/extensions/modes/ORCHESTRATE-SPEC.md

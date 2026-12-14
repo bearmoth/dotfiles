@@ -767,7 +767,7 @@ def main():
         out.append("Pulse:")
         out += ["  " + l for l in pulse_lines]
         out.append(
-            "Registry: ~/.config/engineering-os/registry.yaml | Glossary: CONTEXT.md in bearmoth/dotfiles"
+            "Registry: ~/.config/engineering-os/registry.yaml | Glossary: GLOSSARY.md in bearmoth/dotfiles"
         )
         print("\n".join(out))
 
