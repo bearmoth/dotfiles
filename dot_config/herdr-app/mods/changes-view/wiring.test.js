@@ -30,7 +30,6 @@ const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((r) 
 async function boot(repos, { merging, machine = null, message = "msg" } = {}) {
   if (repos) reset(repos); world.machine = machine; if (merging) world.merging[world.cwd] = true;
   const rt = runtime(), c = new Changes();
-  c.dirStates = new Map(); // render fills this (stage() hands it to the stage log); nothing renders here
   rt.call((cx) => c.init({}, cx)); await settle();
   rt.call((cx) => c.refresh(cx)); await settle();
   const ui = {
@@ -605,7 +604,7 @@ test("exactly 1,000 files all get a row and nothing is said; one more and the no
   ui.done();
 });
 
-// (How quick the lookups are is for the pure tests: optimistic.test.js, stagelog.test.js.)
+// (How quick the lookup is is for the pure test in optimistic.test.js.)
 test("Stage all with a conflict among 2,000 files names every other file, past the 1,000th too", async () => {
   const ui = await boot({ "/A": { ...many(2000, " M"), "f0003.js": "UU" } });
   ui.rt.call((cx) => ui.c.stageAll(cx)); await settle();

@@ -1,5 +1,5 @@
 // The files kept identical in mods/changes-view and mods/viewer. changes-view's suite checks them
-// too; this catches drift when only the viewer's tests are run (stagelog.test.js covers stagelog.js).
+// too; this catches drift when only the viewer's tests are run.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

@@ -4,14 +4,13 @@ import { openInViewer } from "./open.js";
 import { tree, SHOWN, sharedRow } from "./tree.js";
 import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stagedSnapshot, notCommitted, withWhy, stopOf, failNote, leftInBox } from "./commitbox.js";
 import { ledger, issue, settle, bump, land, shown, hearAll, writing } from "./optimistic.js";
-import { makeTracer } from "./stagelog.js";
 import { signal, latest, since, gitError } from "./signals.js";
 import { extraWatch, watcher, ignorable } from "./watch.js";
 import { stageState, combine, wantStage, stageArgs, stagedCount, hasMarkers, writePaths } from "./staging.js";
 // Stock Changes, but picking a file opens its diff in the tab's viewer pane (mods/viewer)
 // instead of inside this panel. Nothing opens until you pick a file. The files show as a tree
 // (folders expanded by default; a folder holding only one folder shares its row: "a/b").
-import { spaces, panes, focused, exec, readTextFile, writeTextFile, watchFolder, theme, run, shared, setShared, nextCommand, checking } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, run, shared, setShared, nextCommand, checking } from "herdr";
 
 // The folder each tab last showed. While a mod pane (the viewer) is focused, keep showing that
 // tab's folder; a tab not seen yet falls back to one of its terminals. (Keyed by tab, not
@@ -96,7 +95,6 @@ export default class Changes extends View {
     cx.bind_keys([{ keystroke: "tab", action: "commitbox-next", context: "ChangesPanel" }, { keystroke: "shift-tab", action: "commitbox-prev", context: "ChangesPanel" }]);
     this.refresh(cx);
     cx.timer.every(10000, (cx) => this.refresh(cx));
-    if (!checking()) this.trace.prune(); // stage log: drop what is past its window (temporary, stagelog.js)
   }
 
   // The repo folder, plus its git dir when that is elsewhere (a linked worktree: watch.js).
@@ -227,11 +225,9 @@ export default class Changes extends View {
   show() {
     this.files = shown(this.gitFiles, this.ledger); this.tree = tree(this.files.filter(f => f.stage !== "conflict"), SHOWN);
     this.limited = this.tree.more > 0; // some files have no row: said under the list
-    this.trace.saw(this.files, { pending: this.ledger.ops.map((o) => o.id) }); // stage log: the boxes as drawn
   }
 
-  // The stage log (stagelog.js): dotfiles#99 removes it.
-  trace = makeTracer({ exec, readTextFile, writeTextFile }, "/tmp/herdr-stage-sidebar.log");
+
   // Tell the viewer (and any other copy) that git's index changed in this repo: it reloads the diff it shows.
   // Appended to the recent signals (signals.js), so it can't wipe out one this copy hasn't heard yet.
   announce(root, on, body = {}) { setShared("git.changed", signal(shared("git.changed"), { ...body, root, on, src: this.src })); }
@@ -373,26 +369,23 @@ export default class Changes extends View {
 
   // One stage or unstage write, then a refresh (the folder watch would bring one too).
   // Writes run one at a time (git holds .git/index.lock while writing); a commit waits for them.
-  stage(paths, stage, cx, row = null) {
+  stage(paths, stage, cx) {
     if (!this.root || !paths.length || this.busy) return;
     const root = this.root, on = this.on, context = this.context, args = stageArgs(paths, stage, this.hasHead);
     const before = this.writes; let done; this.writes = new Promise((r) => (done = r));
     this.note = null; this.info = null;
     const t0 = Date.now(); let code = null, err = null, failed = null;
     const op = `s${++writeCount}`;
-    // Stage log: what was clicked, and what the boxes showed then, before this write's own tick.
-    const log = this.trace.begin({ who: "sidebar", action: stage ? "stage" : "unstage", op, paths, stage, args: args.slice(0, 6), row }, { cwd: root, on, files: this.files, dirs: this.dirStates });
     // Tick (or untick) the boxes now: a prediction, shown until a refresh after the write confirms it.
     this.ledger = issue(this.ledger, { id: op, paths, stage, t: t0 }); this.show();
     this.pending++; cx.notify();
     cx.spawn(async (cx) => {
       try {
         await before;
-        await log.before(); // stage log: git's answer for these paths just before the write (a cheap read)
         const r = await exec("git", args, { cwd: root, on }); code = r.code;
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
       } catch (e) { err = String(e); failed = `${stage ? "Stage" : "Unstage"} failed: ${gitError(e)}`; if (this.current(context)) this.note = failed; }
-      finally { log.end({ code, err }); done(); this.pending--;
+      finally { done(); this.pending--;
         // A failed write drops its tick at once; a good one waits for the refresh below to confirm it.
         // (After a folder switch the ledger is a new one, and this only bumps its counter.)
         this.ledger = settle(this.ledger, op, code === 0 && err === null); this.show();
@@ -404,8 +397,6 @@ export default class Changes extends View {
   heard(starts, ends, cx) {
     const h = hearAll(this.ledger, starts, ends, this.root, this.on, Date.now());
     if (!h) return;
-    // Stage log: follow the boxes of a viewer write from before its tick, and how it ended.
-    this.trace.heard(this.ledger.ops, h.ledger.ops, ends, { files: this.files, dirs: this.dirStates });
     this.ledger = h.ledger; this.show();
     // A write that failed in the viewer shows here too (Phil may have moved on to another file);
     // the next one that works clears it.
@@ -426,7 +417,7 @@ export default class Changes extends View {
     if (state === "conflict") {
       if (!r.dir) return this.resolve(r.path, cx);
     }
-    this.stage(r.dir ? writePaths(this.files, r.path) : [r.path], wantStage(state), cx, { path: r.path, dir: Boolean(r.dir), state });
+    this.stage(r.dir ? writePaths(this.files, r.path) : [r.path], wantStage(state), cx);
   }
 
   // Mark a conflicted file resolved (stage it), unless it still has conflict markers.
@@ -436,13 +427,13 @@ export default class Changes extends View {
       const text = await readTextFile(`${root}/${path}`, { on }).catch(() => null);
       if (!this.current(context)) return;
       if (text !== null && hasMarkers(text)) { this.note = `${path}: still has conflict markers`; cx.notify(); return; }
-      this.stage([path], true, cx, { path, dir: false, state: "conflict", resolve: true });
+      this.stage([path], true, cx);
     });
   }
 
   // Header button: stage every change, or unstage all when everything is already staged.
   // Conflicted files are always left out.
-  stageAll(cx) { if (this.files.some(f => f.stage !== "conflict")) this.stage(writePaths(this.files, ""), this.tree.stage !== "staged", cx, { all: true, state: this.tree.stage }); }
+  stageAll(cx) { if (this.files.some(f => f.stage !== "conflict")) this.stage(writePaths(this.files, ""), this.tree.stage !== "staged", cx); }
 
   // Run the queued commit once git's answer from after the press is in (called as each refresh ends).
   // One dropped because Phil switched folders leaves a note for that folder, shown when he's back.

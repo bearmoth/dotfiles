@@ -394,13 +394,17 @@ then hand-tested by Phil on the combined branch (lazygit, an agent's worktree, a
   git call: `git status` already listed them. Known limits, none measured in the app. The work
   now grows with the whole list: at 50,000 files, in node without its JIT (the nearest stand-in
   for the app's interpreter), rebuilding the list and tree takes about 60 to 80 ms on every
-  refresh, click and viewer signal, a repaint's own walks 12 ms, a commit press 10 to 50 ms, and
-  the stage log about 115 ms per bulk write (it goes with dotfiles#99). And a bulk write that has
+  refresh, click and viewer signal, a repaint's own walks 12 ms, and a commit press 10 to 50 ms
+  (the stage log added about 115 ms per bulk write until dotfiles#99 removed it). And a bulk write that has
   to leave a conflict out names every other file one by one, which past roughly 20,000 files is
   more than one command line holds, so that write fails and its ticks are dropped (the exact
   error text hasn't been seen; before, it silently wrote only the first 1,000).
-- **The stage log is temporary.** It records the screen against git before and after each write,
-  in Phil's real repos, without changing the timing it measures. Removal: dotfiles#99.
+- **The stage log was temporary, and is gone** (removed by dotfiles#99). It recorded the screen
+  against git before and after each write, in Phil's real repos, to catch the tick, untick, tick
+  and "a different set of files" reports. This addendum first said it did so "without changing
+  the timing it measures". That overstated it: each write in a local repo waited for the log's
+  own read of git first (capped at 2 s); in the sidebar that wait sat inside the queue the writes
+  run in, so every queued click paid for it. (Remote repos were never read for the log.)
 
 ### Found in hand-testing
 - **A diff pane never watched its folder** when opened on screen, so lazygit's changes didn't
