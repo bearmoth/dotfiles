@@ -37,7 +37,7 @@ read -r -d '' MANAGED <<'JSON' || true
   },
   "enableArtifact": false,
   "sandbox": {
-    "enabled": true,
+    "enabled": false,
     "autoAllowBashIfSandboxed": true
   },
   "hooks": {
