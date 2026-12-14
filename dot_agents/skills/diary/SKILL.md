@@ -112,12 +112,13 @@ Journal root: the `personal journal` mount from the Engineering OS block
   the date of its last `## Log` entry. A thread is a multi-day topic
   promoted out of the diary (README, "Threads"); today's work on it goes
   into the thread, not into a repeated Notes heading.
-- Same-day material already on disk: `captures/sessions/YYYY-MM-DD-*.md`,
-  `captures/meetings-easygo/**/YYYY-MM-DD*.md`, `log/YYYY-MM-DD *.md`, and
-  `eos-queue list` entries whose `ts` falls in the window. These are
-  first-person or agent-summarised records of the same day; use them as
-  leads, as a check on the external sources, and as the link target for an
-  agent run's detail.
+- Same-day material already on disk:
+  `captures/meetings-easygo/**/YYYY-MM-DD*.md` (Phil's own notes) and
+  `captures/sessions/YYYY-MM-DD-*.md` (session captures from an earlier run
+  of this skill, or from the session-end routine that wrote them until
+  2026-12-14). Use them as leads and as a check on the external sources.
+  An existing session capture is the link target for its run; step 5
+  writes one for a run that has none.
 
 ### 3. Gather external evidence
 
@@ -245,6 +246,29 @@ with evidence; change one of Phil's lines only for a factual reason you
 can state. The result must still read as his entry, not as an entry with
 a changelog bolted on.
 
+**Session captures.** A session capture is the link target for an agent
+run's detail, and this skill writes it. Write one when the run's Work Log
+bullets leave out decisions or loose ends Phil may want later; a run its
+bullets tell in full gets none.
+
+- Find an existing one first: `grep -rl "<session id>" captures/sessions/`,
+  then the day's files by topic (captures written before 2026-12-14 carry
+  no session id). One capture per session: a session that ran over several
+  days gets its capture on the first day an entry links it, and later
+  entries link the same file.
+- Source: the session's transcript.
+  `scripts/session_scan.py --date … --assistant --max-chars 0` prints each
+  session's id and transcript path. Claude Code and pi sessions qualify,
+  in any working directory.
+- File: `captures/sessions/YYYY-MM-DD-<short-kebab-slug>.md`. Frontmatter
+  is exactly `tags: [type/capture]` and `session: <session id>`.
+- Body: four short headings, Attempted, What happened, Decisions, Loose
+  ends. Unpolished is fine. The step 4 rule holds: a PR number, ticket key
+  or "done" from the transcript goes in once confirmed, or marked as the
+  session's own claim.
+- A capture is always a new file, so it is a safe write. It is written
+  and committed with the entry that links it (step 7).
+
 ### 6. Present, then write or wait
 
 Show the entry as it would read, in full, as a markdown block. For an
@@ -279,10 +303,11 @@ For a safe write, or after the go:
 
 1. Write `diary/YYYY-MM-DD.md` with the approved content, plus any
    approved thread files under `threads/` (and, for a promotion, the
-   origin entry's heading-to-link change).
+   origin entry's heading-to-link change) and the session captures the
+   entry links under `captures/sessions/`.
 2. Commit only those files, by pathspec so anything already staged by
    another routine stays out of the commit:
-   `git -C <journal> add -- diary/YYYY-MM-DD.md threads/<Thread>.md … && git -C <journal> commit -m "diary: YYYY-MM-DD (<few words>)" -- diary/YYYY-MM-DD.md threads/<Thread>.md …`
+   `git -C <journal> add -- diary/YYYY-MM-DD.md threads/<Thread>.md captures/sessions/<capture>.md … && git -C <journal> commit -m "diary: YYYY-MM-DD (<few words>)" -- diary/YYYY-MM-DD.md threads/<Thread>.md captures/sessions/<capture>.md …`
    (name promoted or updated threads in the message). Leave other
    untracked or modified files alone; they belong to other routines. Do
    not push.
@@ -337,7 +362,8 @@ context, so for two or more days gather each day in its own subagent. It
 reads `references/sources.md`, runs the step 3 and 4 recipes for that
 day's window, and writes a digest file to the scratch directory: what
 happened, with times, permalinks, and the verified state of every PR and
-ticket. It returns only a few lines. Gatherers may run in parallel; they
+ticket, plus the four capture sections for each agent run that needs a
+session capture (step 5). It returns only a few lines. Gatherers may run in parallel; they
 never write the vault. Drafting stays in this context and stays serial,
 oldest first, reading each digest in turn.
 
@@ -357,18 +383,18 @@ what he approved; drop or rework what he didn't, then re-check the next
 day's carried tasks). The subject names the range, from
 `scripts/session_scan.py --label <the days written>`:
 `diary: 2026-11-23..26 (<few words per day or theme>)`. Commit by
-pathspec as in step 7, listing every diary and thread file the run
-wrote.
+pathspec as in step 7, listing every diary, thread and session capture
+file the run wrote.
 
 The no-human rule is unchanged: draft every day (in order, through the
 scratch directory), present everything, and never write or commit.
 
 ## Boundaries
 
-- Writes go to `diary/` and `threads/` in the Journal only, both under
-  the rule in "The gate". Worklogs (`log/`), captures, templates, and other vaults have
-  their own routines (knowledge-routing). Reading them is fine; writing
-  them is not this skill's job. Settled org knowledge inside a thread
+- Writes go to `diary/`, `threads/` and `captures/sessions/` in the
+  Journal only: the first two under the rule in "The gate", session
+  captures as step 5 describes. Other captures, templates and other vaults
+  are read, never written. Settled org knowledge inside a thread
   (requirements, decisions) is a separate write to its org home: offer
   it, never do it here.
 - Colleagues' words may be quoted when Phil was in the conversation (that

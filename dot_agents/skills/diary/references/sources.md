@@ -274,19 +274,17 @@ Then the day's own records:
 
 ```
 ls ~/Documents/Journal/captures/sessions/ | grep YYYY-MM-DD
-ls ~/Documents/Journal/log/ | grep YYYY-MM-DD
 find ~/Documents/Journal/captures/meetings-easygo -name "YYYY-MM-DD*"
-eos-queue list | jq '[.[] | select(.ts | startswith("YYYY-MM-DD"))]'
 ```
 
-- Session captures (`captures/sessions/`) are agent summaries written at
-  session end: attempted / what happened / decisions / loose ends. Their
-  loose ends often become tasks or "Needs my attention" items, and they are
-  the right link target for an agent run's detail.
+- Session captures (`captures/sessions/`) are summaries of one agent
+  session: attempted / what happened / decisions / loose ends. This skill
+  writes them (SKILL.md step 5); ones dated before 2026-12-14 were written
+  by the session itself as it ended. Their loose ends often become tasks or
+  "Needs my attention" items, and they are the right link target for an
+  agent run's detail.
 - Meeting captures are Phil's own notes; link them from Meetings rather
   than duplicating.
-- The worklog ledger (`log/`) is agent-written and context-tagged; a cross-
-  check for Work Log lines, not a source to copy verbatim.
 - For wikilink targets, grep both vaults (`~/Documents/Journal`,
   `~/Documents/Engagement PKB`) for the person or topic name. A section
   inside a note links as `[[Note#Heading]]`; check the heading text is
