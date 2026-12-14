@@ -1,6 +1,6 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, ScrollHandle } from "gpui-base";
-import { openInViewer } from "./open.js";
+import { openInViewer, focusPane } from "./open.js";
 import { tree, SHOWN, sharedRow } from "./tree.js";
 import { focusStops, nextStop, commitsOnSubmit, mergeMessage, mergeBox, commitRequest, queuedCommit, stagedSnapshot, notCommitted, withWhy, stopOf, failNote, leftInBox } from "./commitbox.js";
 import { ledger, issue, settle, bump, land, shown, hearAll, writing } from "./optimistic.js";
@@ -77,7 +77,7 @@ export default class Changes extends View {
         // Tab / shift-tab (keys.json mod:changes-view): Stage all, the tree, the message, Commit.
         else if (c === "cycle-focus") this.cycle(1, cx);
         else if (c === "cycle-focus-back") this.cycle(-1, cx);
-        else if (c === "go-left") { const pane = focused()?.pane; pane ? run("pane.focus", { pane }) : run("pane.go", { direction: "left" }); }
+        else if (c === "go-left") { const pane = focused()?.pane; pane ? focusPane(pane, cx) : run("pane.go", { direction: "left" }); }
         else if (c.startsWith("go-")) run("pane.go", { direction: c.slice(3) });
         cx.notify();
       }

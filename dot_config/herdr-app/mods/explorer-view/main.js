@@ -2,7 +2,7 @@
 // viewer pane (mods/viewer), split off to the right of the terminal the first time.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, Scrollbar } from "gpui-base";
-import { openInViewer } from "./open.js";
+import { openInViewer, focusPane } from "./open.js";
 import { spaces, panes, focused, exec, watchFolder, theme, window, run, shared, nextCommand, checking } from "herdr";
 
 // The folder each tab last showed. While a mod pane (the viewer) is focused, keep showing that
@@ -96,7 +96,7 @@ export default class Files extends View {
         // (the cursor border only shows while this view has the keyboard). Left goes back to the
         // pane we came from: after a click herdr still counts that pane as focused, so a plain
         // pane.go would start from there and go nowhere.
-        else if (c === "go-left") { const pane = focused()?.pane; pane ? run("pane.focus", { pane }) : run("pane.go", { direction: "left" }); }
+        else if (c === "go-left") { const pane = focused()?.pane; pane ? focusPane(pane, cx) : run("pane.go", { direction: "left" }); }
         else if (c.startsWith("go-")) run("pane.go", { direction: c.slice(3) });
         cx.notify();
       }
